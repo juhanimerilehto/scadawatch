@@ -1,99 +1,161 @@
 # scadawatch
 
-Passive finder for internet-exposed ICS/SCADA services in a defined scope (country, ASN or
-network). It ranks them with CISA KEV, FIRST EPSS, CVSS and public-exploit signals, so the
-owners can be notified.
+Finds internet-exposed industrial control systems (ICS/SCADA) in a scope you define, and builds
+a vulnerability map for each host. The map covers what is exposed, which known vulnerabilities
+affect it, which public exploits exist for them, and which attack techniques the exposure makes
+possible.
 
-**Passive only.** The tool talks to the Shodan API and downloads public feeds. It never connects
-to a discovered host, and it never downloads exploit code: Exploit-DB and Metasploit are read as
-metadata indexes, used only to answer "does a public exploit exist for this CVE?".
+It covers finding and presenting the security gaps. Contacting owners and planning fixes are
+separate processes, left to the analyst.
 
+**Passive by design.** scadawatch reads Shodan's existing scan data and public vulnerability
+and exploit indexes. It never connects to a discovered device, never logs in, and never downloads
+exploit code. See [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md).
+
+![Map index](docs/map-index.png)
+
+## What each host's map contains
+
+| Section | Content | Source |
+|---|---|---|
+| Host and owner | Organisation, ISP, ASN, location, hostnames, first/last seen; the registered network, range, registry and abuse contact | Shodan, RDAP |
+| Exposed services | Port, protocol, product and version, detection confidence, and what the protocol itself allows without any CVE (e.g. *Modbus: any client can write coils and registers*) | Shodan, `rules.yaml` |
+| Vulnerabilities | Every matched CVE: CVSS score and vector in plain words, CWE weakness, description, published date, vendor references | Shodan, NIST NVD, MITRE CWE |
+| Exploitation status | CISA KEV listing (date, name, known ransomware use) and EPSS probability with its percentile | CISA, FIRST |
+| Known exploits | Exploit-DB entries (type, platform, verified), Metasploit modules (type, rank, disclosure date), GitHub PoC repositories (most-starred, with the total, marked unverified) | Exploit-DB, Metasploit, nomi-sec PoC-in-GitHub |
+| Threat vectors | MITRE ATT&CK for ICS techniques the exposure enables, each with the evidence that triggered it | Heuristic mapping in `rules.yaml` |
+| Attack patterns | MITRE CAPEC patterns linked to the host's weaknesses, with likelihood and severity | MITRE CWE→CAPEC |
+
+![Service detail](docs/map-service.png)
+
+Output for each run goes to `data/out/map/runNNNNN/`:
+
+- `index.html`: all hosts, sorted by priority, with a filter box
+- `hosts/<ip>.html`: one self-contained page per host, which works offline and has no external assets
+- `hosts/<ip>.json` and `map.json`: the same data, for other systems such as a mitigation workflow
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    SH[Shodan API] --> C[collect]
+    F[KEV · EPSS · Exploit-DB<br/>Metasploit · CWE · CAPEC] --> S[score]
+    NVD[NIST NVD] --> S
+    POC[GitHub PoC index] --> S
+    RD[RDAP registries] --> K[contacts]
+    C --> S --> K --> R[report] --> M[map]
+    DB[(SQLite state<br/>+ audit log)] -.- C & S & K & R & M
 ```
-config.yaml ─► collect (Shodan) ─► feeds (KEV, EPSS, Exploit-DB, MSF) ─► score (P1–P3) ─► report (CSV + summary)
-                      └──────────────── SQLite: services, CVEs, intel, runs ────────────────┘
-```
+
+| Command | What it does |
+|---|---|
+| `estimate` | Free count of results and query-credit cost per query |
+| `collect` | Runs scoped Shodan queries within a credit budget, classifies ICS protocols, drops honeypots, and tracks new / changed / unchanged services |
+| `score` | Adds KEV, EPSS and exploit details from offline feeds, CVSS/CWE/references from NVD, and GitHub PoC metadata; assigns P1–P3 |
+| `contacts` | Looks up network owners through RDAP, one cached query per network |
+| `report` | CSV of new, changed or escalated findings, plus a Markdown summary by network owner |
+| `map` | Writes the per-host vulnerability map (HTML and JSON); `--ip` limits it to one host |
+| `run` | All of the above in order |
+| `status`, `audit`, `purge`, `feeds`, `init` | Overview, audit-log verification, retention, feed refresh, templates |
 
 ## Install (Windows, conda, PowerShell)
 
 ```powershell
+git clone https://github.com/juhanimerilehto/scadawatch
+cd scadawatch
 conda env create -f environment.yml
 conda activate scadawatch
+
 mkdir C:\scadawatch-work; cd C:\scadawatch-work
-scadawatch init                      # writes config.yaml and rules.yaml here
-$env:SHODAN_API_KEY = "<your key>"   # or set it permanently in the user environment
+scadawatch init          # writes config.yaml and rules.yaml
+[Environment]::SetEnvironmentVariable("SHODAN_API_KEY", "<key>", "User")
+[Environment]::SetEnvironmentVariable("NVD_API_KEY", "<key>", "User")   # optional, about 10x faster NVD
 ```
 
-Then edit `shodan.scope` in `config.yaml`, for example `country:FI` or `asn:AS1759`.
+| Key | Needed for | Where to get it |
+|---|---|---|
+| `SHODAN_API_KEY` | estimate, collect, run | account.shodan.io. A paid plan is needed for search filters; `tag:ics` and CVE data depend on your plan. |
+| `NVD_API_KEY` | faster NVD enrichment (optional) | nvd.nist.gov/developers/request-an-api-key |
 
-## Use
+Keys are read only from environment variables and are never written to files. Set
+`shodan.scope` in `config.yaml`.
+
+## A typical cycle
 
 ```powershell
-scadawatch estimate        # free: result counts and query-credit cost per query
-scadawatch run             # feeds + collect + score + report
-
-# Override the scope for one run without editing config.yaml:
-scadawatch estimate --scope "asn:AS1759"
-scadawatch run --scope "country:SE"
+scadawatch estimate                  # check cost first
+scadawatch run                       # ends with: Open the map: data\out\map\run00001\index.html
+scadawatch run --scope "asn:AS1759"  # another scope for one run
+scadawatch status
 ```
 
-Each run records its scope in the database and in the summary. For scopes you use
-regularly, keep one config per scope and pick it with `-c`, e.g.
-`scadawatch -c configs\fi-telia.yaml run`.
+Use one database (config) per recurring scope. The change tracking and the "not seen since the
+previous run" count compare against the last run in the same database.
 
-Or run the stages one at a time: `feeds`, `collect`, `score`, `report`. `report --all` includes
-unchanged services, and `--run N` reports an earlier run.
+## Priorities
 
-The output goes to `data/out/`:
+Priorities are set in `rules.yaml`, and the first rule that matches wins:
 
-- `runNNNNN_actionable.csv`: services that are **new**, **changed** (protocol, product, version
-  or CVEs differ) or **escalated** (same banner, but new intel raised the priority). Unchanged
-  services are left out, so repeated runs don't produce repeated notifications.
-- `runNNNNN_summary.md`: totals, protocols, findings per network owner (ASN and organisation),
-  the KEV CVEs seen, and how many services disappeared since the previous run.
+| Level | Rule |
+|---|---|
+| **P1** | A matched CVE is in CISA KEV, **or** a public exploit or Metasploit module exists and the protocol has no authentication |
+| **P2** | EPSS ≥ 0.10, **or** CVSS ≥ 9.0 (NVD preferred over Shodan), **or** an unauthenticated control protocol is exposed |
+| **P3** | Any other exposed ICS service |
 
-Raw Shodan banners are kept in `data/raw/` as gzipped JSONL, so a run can be re-scored later
-without spending credits.
+GitHub PoCs are shown but don't raise the priority, because they are unverified.
 
-## Priorities (`rules.yaml`)
+Protocols covered: Modbus, Siemens S7, DNP3, IEC 60870-5-104, BACnet, EtherNet/IP, Niagara Fox,
+OPC UA, CODESYS, PCWorx, ProConOS, MELSEC-Q, Omron FINS, HART-IP, Red Lion Crimson, GE SRTP and
+Unitronics PCOM. They are identified by Shodan's scan module (high confidence) and, for some, by
+port alone (low confidence). If Shodan names a non-ICS module on an ICS port, the banner is
+dropped.
 
-| Level | Rule (first match wins) |
-| --- | --- |
-| P1 | Any matched CVE is in CISA KEV, **or** a public exploit/Metasploit module exists and the protocol has no authentication |
-| P2 | EPSS ≥ 0.10, **or** CVSS ≥ 9.0, **or** an unauthenticated control protocol is exposed even without a CVE |
-| P3 | Any other exposed ICS service |
-
-Protocols are classified from the Shodan scan module (high confidence). If no module is
-present, the port is used (low confidence), but only for protocols with `port_fallback: true`.
-If Shodan names a non-ICS module (such as `https` on port 502), the banner is dropped.
-Thresholds, protocols and ports are all set in `rules.yaml`.
+The ATT&CK for ICS mapping is a set of transparent, editable rules: a technique applies when
+the evidence supports it (no authentication, protocol function, network-exploitable CVE, public
+exploit, KEV, CWE class, availability impact). It shows which paths are open, not that any of
+them has been used.
 
 ## Guard rails
 
-- **Scope required:** an empty `shodan.scope` stops the run unless `allow_global: true` is set.
-- **Credit budget:** `count()` costs nothing. The run stops if the estimated credits exceed
-  `max_query_credits` or the credits left on the account. Override with `--force`.
-- **No secrets in files:** the API key is read only from the environment variable named in the config.
-- **Dry run:** v0.1 sends nothing. Notification comes in v0.2, behind a human review step.
+- **Scope required:** the run stops on an empty scope unless `allow_global: true` is set.
+- **Credit budget:** the run stops if the estimate exceeds `max_query_credits` or the credits
+  left on the account. Override with `--force`.
+- **Untrusted input:** banner text is chosen by whoever runs the device. Every value in the HTML
+  is escaped, only `http(s)` links are rendered, and each page has a strict Content Security Policy.
+- **Audit:** collection runs, maps and purges are appended to `data/audit.jsonl`. Each entry
+  includes the hash of the previous one, so `scadawatch audit` detects edits and deletions.
+- **Data minimisation:** `scadawatch purge` removes services, raw banners and map folders past
+  the `retention` periods.
 
-## Notes
+## Scheduling
 
-- CVEs come from Shodan's `vulns` field. Whether you get it depends on your Shodan plan, and it
-  is version-based inference, not verification. State that in any notification.
-- `tag:ics` overlaps with the port queries. If your plan supports it, you can drop most port
-  queries to save credits.
-- Before sending anything, check Shodan's licence terms for this use, and coordinate with
-  NCSC-FI (Kyberturvallisuuskeskus). IP addresses can be personal data under GDPR.
-- EPSS data: FIRST, https://www.first.org/epss (attribution requested).
-
-## Roadmap
-
-- **v0.2:** RDAP abuse contacts, grouped notification drafts with CWE mitigations from the MITRE
-  CWE XML, `notify --send` behind review, a retention purge
-- **v0.3:** NVD enrichment for CVSS gaps, scheduling (Windows Task Scheduler or cron)
-- **Optional:** a small MCP server over the SQLite results, for interactive agent triage
-
-## Tests
+Weekly on Monday at 06:40 with Windows Task Scheduler:
 
 ```powershell
-pytest -q     # offline: a fake Shodan client and sample feeds
+$action  = New-ScheduledTaskAction -Execute "cmd.exe" `
+  -Argument '/c conda run -n scadawatch scadawatch -c C:\scadawatch-work\config.yaml run >> C:\scadawatch-work\run.log 2>&1'
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At 06:40
+Register-ScheduledTask -TaskName "scadawatch weekly" -Action $action -Trigger $trigger
 ```
+
+## Data sources
+
+Shodan, CISA Known Exploited Vulnerabilities, FIRST EPSS (attribution requested), NIST NVD, MITRE
+CWE, CAPEC and ATT&CK for ICS, Exploit-DB and Metasploit module metadata, nomi-sec PoC-in-GitHub,
+and IANA/RIR RDAP. Vulnerabilities are inferred from the versions Shodan reports, so they can be
+wrong. Every page says so.
+
+## Development
+
+```powershell
+pip install -e ".[dev]"
+ruff check src tests
+pytest -q          # offline: fake Shodan, NVD, PoC index and RDAP
+```
+
+CI runs on Windows and Linux with Python 3.10, 3.12 and 3.13. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The licence covers this code only; each data source keeps its own terms (Shodan, NVD, FIRST EPSS, MITRE, Exploit-DB, Metasploit, nomi-sec).

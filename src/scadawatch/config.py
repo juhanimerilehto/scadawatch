@@ -12,6 +12,36 @@ class ConfigError(Exception):
     pass
 
 
+# Sections added after v0.1 get defaults, so older config files keep working.
+DEFAULTS: dict[str, dict] = {
+    "nvd": {
+        "enabled": True,
+        "api_key_env": "NVD_API_KEY",
+        "url": "https://services.nvd.nist.gov/rest/json/cves/2.0",
+        "max_age_days": 30,
+        "max_lookups_per_run": 300,
+    },
+    "contacts": {
+        "enabled": True,
+        "bootstrap_v4": "https://data.iana.org/rdap/ipv4.json",
+        "bootstrap_v6": "https://data.iana.org/rdap/ipv6.json",
+        "max_age_days": 90,
+        "delay_seconds": 1.0,
+        "min_priority": "P3",
+    },
+    "pocs": {
+        "enabled": True,
+        "url": "https://raw.githubusercontent.com/nomi-sec/PoC-in-GitHub/master/{year}/{cve}.json",
+        "max_age_days": 7,
+        "max_lookups_per_run": 500,
+        "keep_top": 10,
+        "delay_seconds": 0.2,
+    },
+    "retention": {"services_days": 180, "raw_days": 90, "maps_days": 365},
+    "filters": {"drop_honeypots": True},
+}
+
+
 @dataclass
 class Protocol:
     name: str
@@ -19,12 +49,17 @@ class Protocol:
     ports: list[int]
     unauthenticated: bool
     port_fallback: bool
+    notes: str = ""
 
 
 @dataclass
 class Rules:
     protocols: list[Protocol]
     priority: dict
+    threats: list[dict] = field(default_factory=list)
+
+    def protocol(self, name: str) -> Protocol | None:
+        return next((p for p in self.protocols if p.name == name), None)
 
     def classify(self, module: str | None, port: int) -> tuple[Protocol | None, str]:
         """Return (protocol, confidence). Module match beats port match."""
@@ -49,6 +84,15 @@ class Config:
     storage: dict
     rules: Rules
     raw: dict = field(repr=False, default_factory=dict)
+
+    def section(self, name: str) -> dict:
+        merged = dict(DEFAULTS.get(name, {}))
+        merged.update(self.raw.get(name) or {})
+        return merged
+
+    @property
+    def audit_path(self) -> Path:
+        return self.path(self.storage.get("audit", "data/audit.jsonl"))
 
     def path(self, rel: str) -> Path:
         p = Path(rel)
@@ -100,12 +144,13 @@ def load_rules(path: Path) -> Rules:
             ports=[int(x) for x in p.get("ports", [])],
             unauthenticated=bool(p.get("unauthenticated", False)),
             port_fallback=bool(p.get("port_fallback", False)),
+            notes=str(p.get("notes", "")),
         )
         for p in data.get("protocols", [])
     ]
     if not protos:
         raise ConfigError(f"No protocols defined in {path}")
-    return Rules(protocols=protos, priority=data.get("priority", {}))
+    return Rules(protocols=protos, priority=data.get("priority", {}), threats=data.get("threats") or [])
 
 
 def load_config(path: str | Path) -> Config:

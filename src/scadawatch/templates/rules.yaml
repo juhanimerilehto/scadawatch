@@ -1,34 +1,194 @@
-# Protocol classification and priority rules. Edit freely; no code changes needed.
+# Protocol classification, priority and threat-vector rules. Edit freely; no code changes needed.
 #
-# A banner is classified by its Shodan scan module first (high confidence).
-# If no module matches, the port is used (low confidence) only when
-# 'port_fallback' is true for that protocol. Unclassified banners are dropped.
+# A banner is classified by its Shodan scan module first (high confidence). If no module is
+# present, the port is used (low confidence), but only when 'port_fallback' is true. When Shodan
+# names a non-ICS module (e.g. https on 502) the banner is dropped.
+# 'notes' describe what the protocol itself exposes, independent of any CVE.
 
 protocols:
-  - { name: Modbus,           modules: [modbus],              ports: [502],        unauthenticated: true,  port_fallback: true }
-  - { name: Siemens S7,       modules: [s7],                  ports: [102],        unauthenticated: true,  port_fallback: false }
-  - { name: DNP3,             modules: [dnp3],                ports: [20000],      unauthenticated: true,  port_fallback: true }
-  - { name: IEC 60870-5-104,  modules: [iec-104, iec104],     ports: [2404],       unauthenticated: true,  port_fallback: true }
-  - { name: BACnet,           modules: [bacnet],              ports: [47808],      unauthenticated: true,  port_fallback: true }
-  - { name: EtherNet/IP,      modules: [ethernetip],          ports: [44818],      unauthenticated: true,  port_fallback: true }
-  - { name: Niagara Fox,      modules: [fox],                 ports: [1911, 4911], unauthenticated: false, port_fallback: false }
-  - { name: OPC UA,           modules: [opc-ua, opcua],       ports: [4840],       unauthenticated: false, port_fallback: false }
-  - { name: CODESYS,          modules: [codesys],             ports: [2455],       unauthenticated: true,  port_fallback: false }
-  - { name: PCWorx,           modules: [pcworx],              ports: [1962],       unauthenticated: true,  port_fallback: false }
-  - { name: ProConOS,         modules: [proconos],            ports: [20547],      unauthenticated: true,  port_fallback: false }
-  - { name: MELSEC-Q,         modules: [melsec],              ports: [5006, 5007], unauthenticated: true,  port_fallback: false }
-  - { name: Omron FINS,       modules: [omron, fins],         ports: [9600],       unauthenticated: true,  port_fallback: false }
-  - { name: HART-IP,          modules: [hart],                ports: [5094],       unauthenticated: true,  port_fallback: false }
-  - { name: Red Lion Crimson, modules: [crimson],             ports: [789],        unauthenticated: true,  port_fallback: false }
-  - { name: GE SRTP,          modules: [general-electric-srtp, srtp], ports: [18245], unauthenticated: true, port_fallback: false }
+  - name: Modbus
+    modules: [modbus]
+    ports: [502]
+    unauthenticated: true
+    port_fallback: true
+    notes: No authentication or encryption. Any client that reaches the port can read and write coils and registers.
+  - name: Siemens S7
+    modules: [s7]
+    ports: [102]
+    unauthenticated: true
+    port_fallback: false
+    notes: S7comm has no authentication by default. Clients can read and write memory, change CPU run state and transfer program blocks unless protection levels are set.
+  - name: DNP3
+    modules: [dnp3]
+    ports: [20000]
+    unauthenticated: true
+    port_fallback: true
+    notes: No authentication unless Secure Authentication is enabled. Outstations accept control and data requests from any master that reaches them.
+  - name: IEC 60870-5-104
+    modules: [iec-104, iec104]
+    ports: [2404]
+    unauthenticated: true
+    port_fallback: true
+    notes: No authentication or encryption. Control commands are accepted from any connected client unless the device restricts peers.
+  - name: BACnet
+    modules: [bacnet]
+    ports: [47808]
+    unauthenticated: true
+    port_fallback: true
+    notes: Typically no authentication. Object properties such as setpoints and schedules can be read and often written.
+  - name: EtherNet/IP
+    modules: [ethernetip]
+    ports: [44818]
+    unauthenticated: true
+    port_fallback: true
+    notes: CIP has no authentication by default. Discloses device identity and, on many controllers, allows tag access and configuration changes.
+  - name: Niagara Fox
+    modules: [fox]
+    ports: [1911, 4911]
+    unauthenticated: false
+    port_fallback: false
+    notes: Requires authentication for control, but discloses station name, host, OS and software versions to anyone.
+  - name: OPC UA
+    modules: [opc-ua, opcua]
+    ports: [4840]
+    unauthenticated: false
+    port_fallback: false
+    notes: Supports authentication and encryption; exposure depends on whether security mode None or anonymous access is enabled.
+  - name: CODESYS
+    modules: [codesys]
+    ports: [2455]
+    unauthenticated: true
+    port_fallback: false
+    notes: Older runtimes allow unauthenticated access to program download, file transfer and control functions.
+  - name: PCWorx
+    modules: [pcworx]
+    ports: [1962]
+    unauthenticated: true
+    port_fallback: false
+    notes: No authentication. Discloses PLC type, firmware and project information; program control is possible.
+  - name: ProConOS
+    modules: [proconos]
+    ports: [20547]
+    unauthenticated: true
+    port_fallback: false
+    notes: No authentication. Discloses runtime and project information; program control is possible.
+  - name: MELSEC-Q
+    modules: [melsec]
+    ports: [5006, 5007]
+    unauthenticated: true
+    port_fallback: false
+    notes: No authentication. Device memory can be read and written.
+  - name: Omron FINS
+    modules: [omron, fins]
+    ports: [9600]
+    unauthenticated: true
+    port_fallback: false
+    notes: No authentication. Memory areas can be read and written and the operating mode changed.
+  - name: HART-IP
+    modules: [hart]
+    ports: [5094]
+    unauthenticated: true
+    port_fallback: false
+    notes: Typically no authentication. Field device variables and configuration are exposed.
+  - name: Red Lion Crimson
+    modules: [crimson]
+    ports: [789]
+    unauthenticated: true
+    port_fallback: false
+    notes: Legacy configuration protocol; device configuration can be read and transferred.
+  - name: GE SRTP
+    modules: [general-electric-srtp, srtp]
+    ports: [18245]
+    unauthenticated: true
+    port_fallback: false
+    notes: No authentication. PLC memory can be read and written.
+  - name: Unitronics PCOM
+    modules: [pcom, unitronics]
+    ports: [20256]
+    unauthenticated: true
+    port_fallback: true
+    notes: Protected only by a numeric password that is often left at the default. Operands can be read and written and projects downloaded.
 
 # Priorities, most severe first. The first rule that matches wins.
 priority:
   P1:
-    kev: true                       # any matched CVE is in CISA KEV
+    kev: true                           # any matched CVE is in CISA KEV
     exploit_and_unauthenticated: true   # public exploit/module exists AND protocol has no auth
   P2:
-    epss_min: 0.10                  # any CVE with EPSS >= this
-    cvss_min: 9.0                   # any CVE with CVSS >= this
-    unauthenticated_protocol: true  # an unauthenticated control protocol exposed, even with no CVE
+    epss_min: 0.10                      # any CVE with EPSS >= this
+    cvss_min: 9.0                       # any CVE with CVSS >= this
+    unauthenticated_protocol: true      # an unauthenticated control protocol exposed, even with no CVE
   # Everything else that was classified as ICS is P3.
+
+# Threat vectors: MITRE ATT&CK for ICS techniques that the observed exposure makes available.
+# This is a heuristic mapping from evidence, not proof of compromise. A technique applies when
+# ANY of its conditions holds:
+#   always: true                   every exposed ICS service
+#   unauthenticated: true          the protocol has no authentication
+#   protocols: [names]             one of these protocols is exposed
+#   public_exploit: true           a CVE has an Exploit-DB entry or Metasploit module
+#   network_cve: true              a CVE is exploitable over the network (CVSS AV:N)
+#   availability_cve: true         a network CVE with high availability impact (CVSS A:H)
+#   cwes: [ids]                    a CVE carries one of these weaknesses
+#   kev: true                      a CVE is known to be exploited (CISA KEV)
+threats:
+  - id: T0883
+    name: Internet Accessible Device
+    tactic: Initial Access
+    when: { always: true }
+  - id: T0888
+    name: Remote System Information Discovery
+    tactic: Discovery
+    when: { always: true }
+  - id: T0846
+    name: Remote System Discovery
+    tactic: Discovery
+    when: { always: true }
+  - id: T0855
+    name: Unauthorized Command Message
+    tactic: Impair Process Control
+    when: { unauthenticated: true }
+  - id: T0836
+    name: Modify Parameter
+    tactic: Impair Process Control
+    when: { unauthenticated: true }
+  - id: T0801
+    name: Monitor Process State
+    tactic: Collection
+    when: { unauthenticated: true }
+  - id: T0861
+    name: Point & Tag Identification
+    tactic: Collection
+    when: { unauthenticated: true }
+  - id: T0843
+    name: Program Download
+    tactic: Lateral Movement
+    when: { protocols: [Siemens S7, CODESYS, PCWorx, ProConOS, MELSEC-Q, Omron FINS, Unitronics PCOM, EtherNet/IP] }
+  - id: T0845
+    name: Program Upload
+    tactic: Collection
+    when: { protocols: [Siemens S7, CODESYS, PCWorx, ProConOS, MELSEC-Q, Omron FINS, Unitronics PCOM, EtherNet/IP] }
+  - id: T0858
+    name: Change Operating Mode
+    tactic: Execution
+    when: { protocols: [Siemens S7, Omron FINS, MELSEC-Q, CODESYS] }
+  - id: T0812
+    name: Default Credentials
+    tactic: Lateral Movement
+    when: { cwes: [CWE-798, CWE-1188, CWE-1392, CWE-1393, CWE-259, CWE-521], protocols: [Unitronics PCOM] }
+  - id: T0859
+    name: Valid Accounts
+    tactic: Persistence
+    when: { cwes: [CWE-287, CWE-306, CWE-290, CWE-294, CWE-522, CWE-798] }
+  - id: T0819
+    name: Exploit Public-Facing Application
+    tactic: Initial Access
+    when: { network_cve: true }
+  - id: T0866
+    name: Exploitation of Remote Services
+    tactic: Lateral Movement
+    when: { public_exploit: true, kev: true }
+  - id: T0814
+    name: Denial of Service
+    tactic: Inhibit Response Function
+    when: { availability_cve: true, cwes: [CWE-400, CWE-770, CWE-404, CWE-835, CWE-674, CWE-617] }

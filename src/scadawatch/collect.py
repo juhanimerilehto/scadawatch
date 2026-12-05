@@ -69,6 +69,11 @@ def _cves(banner: dict) -> dict[str, float | None]:
     return out
 
 
+def is_honeypot(banner: dict) -> bool:
+    tags = [str(t).lower() for t in banner.get("tags") or []]
+    return "honeypot" in tags
+
+
 def normalise(banner: dict, cfg: Config) -> dict | None:
     """Map a Shodan banner to a service record, or None if it isn't ICS."""
     port = int(banner.get("port", 0))
@@ -170,6 +175,8 @@ def collect(cfg: Config, con: sqlite3.Connection, client, force: bool = False) -
     cfg.raw_dir.mkdir(parents=True, exist_ok=True)
     seen: set[tuple] = set()
     banners = 0
+    honeypots = 0
+    drop_honeypots = bool(cfg.section("filters").get("drop_honeypots", True))
     counts = {"new": 0, "changed": 0, "unchanged": 0}
     for e in ests:
         if e.fetch == 0:
@@ -181,6 +188,9 @@ def collect(cfg: Config, con: sqlite3.Connection, client, force: bool = False) -
                     break
                 raw.write(json.dumps(banner, default=str) + "\n")
                 banners += 1
+                if drop_honeypots and is_honeypot(banner):
+                    honeypots += 1
+                    continue
                 rec = normalise(banner, cfg)
                 if rec is None:
                     continue
@@ -193,12 +203,12 @@ def collect(cfg: Config, con: sqlite3.Connection, client, force: bool = False) -
         log.info("%-12s stored %s", e.name, raw_path.name)
 
     con.execute(
-        "UPDATE runs SET finished=?, banners=?, services=? WHERE id=?",
-        (now(), banners, len(seen), run_id),
+        "UPDATE runs SET finished=?, banners=?, services=?, honeypots=? WHERE id=?",
+        (now(), banners, len(seen), honeypots, run_id),
     )
     con.commit()
     log.info(
-        "Run %d: %d banners, %d ICS services (new %d, changed %d, unchanged %d)",
-        run_id, banners, len(seen), counts["new"], counts["changed"], counts["unchanged"],
+        "Run %d: %d banners, %d honeypots dropped, %d ICS services (new %d, changed %d, unchanged %d)",
+        run_id, banners, honeypots, len(seen), counts["new"], counts["changed"], counts["unchanged"],
     )
     return run_id
