@@ -1,0 +1,34 @@
+# Protocol classification and priority rules. Edit freely; no code changes needed.
+#
+# A banner is classified by its Shodan scan module first (high confidence).
+# If no module matches, the port is used (low confidence) only when
+# 'port_fallback' is true for that protocol. Unclassified banners are dropped.
+
+protocols:
+  - { name: Modbus,           modules: [modbus],              ports: [502],        unauthenticated: true,  port_fallback: true }
+  - { name: Siemens S7,       modules: [s7],                  ports: [102],        unauthenticated: true,  port_fallback: false }
+  - { name: DNP3,             modules: [dnp3],                ports: [20000],      unauthenticated: true,  port_fallback: true }
+  - { name: IEC 60870-5-104,  modules: [iec-104, iec104],     ports: [2404],       unauthenticated: true,  port_fallback: true }
+  - { name: BACnet,           modules: [bacnet],              ports: [47808],      unauthenticated: true,  port_fallback: true }
+  - { name: EtherNet/IP,      modules: [ethernetip],          ports: [44818],      unauthenticated: true,  port_fallback: true }
+  - { name: Niagara Fox,      modules: [fox],                 ports: [1911, 4911], unauthenticated: false, port_fallback: false }
+  - { name: OPC UA,           modules: [opc-ua, opcua],       ports: [4840],       unauthenticated: false, port_fallback: false }
+  - { name: CODESYS,          modules: [codesys],             ports: [2455],       unauthenticated: true,  port_fallback: false }
+  - { name: PCWorx,           modules: [pcworx],              ports: [1962],       unauthenticated: true,  port_fallback: false }
+  - { name: ProConOS,         modules: [proconos],            ports: [20547],      unauthenticated: true,  port_fallback: false }
+  - { name: MELSEC-Q,         modules: [melsec],              ports: [5006, 5007], unauthenticated: true,  port_fallback: false }
+  - { name: Omron FINS,       modules: [omron, fins],         ports: [9600],       unauthenticated: true,  port_fallback: false }
+  - { name: HART-IP,          modules: [hart],                ports: [5094],       unauthenticated: true,  port_fallback: false }
+  - { name: Red Lion Crimson, modules: [crimson],             ports: [789],        unauthenticated: true,  port_fallback: false }
+  - { name: GE SRTP,          modules: [general-electric-srtp, srtp], ports: [18245], unauthenticated: true, port_fallback: false }
+
+# Priorities, most severe first. The first rule that matches wins.
+priority:
+  P1:
+    kev: true                       # any matched CVE is in CISA KEV
+    exploit_and_unauthenticated: true   # public exploit/module exists AND protocol has no auth
+  P2:
+    epss_min: 0.10                  # any CVE with EPSS >= this
+    cvss_min: 9.0                   # any CVE with CVSS >= this
+    unauthenticated_protocol: true  # an unauthenticated control protocol exposed, even with no CVE
+  # Everything else that was classified as ICS is P3.

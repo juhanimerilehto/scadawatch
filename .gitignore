@@ -1,0 +1,6 @@
+data/
+*.db
+__pycache__/
+*.egg-info/
+.pytest_cache/
+config.yaml
