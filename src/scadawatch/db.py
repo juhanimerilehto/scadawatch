@@ -1,7 +1,7 @@
 """SQLite state with versioned migrations.
 
-Tables: runs, services, service_cves, cve_intel (feeds), cve_nvd (NVD), contacts (RDAP),
-notifications and notification_items.
+Tables: runs, services, service_cves, cve_intel (feeds), cve_nvd (NVD), exploits and poc_fetch
+(known exploits), contacts (RDAP owner information).
 """
 from __future__ import annotations
 
@@ -76,7 +76,7 @@ CREATE INDEX IF NOT EXISTS ix_service_cves_cve ON service_cves(cve);
 V2 = """
 ALTER TABLE runs ADD COLUMN honeypots INTEGER DEFAULT 0;
 ALTER TABLE services ADD COLUMN contact_id INTEGER REFERENCES contacts(id);
-ALTER TABLE services ADD COLUMN priority_notified TEXT;
+ALTER TABLE cve_intel ADD COLUMN kev_name TEXT;
 
 CREATE TABLE IF NOT EXISTS cve_nvd (
   cve TEXT PRIMARY KEY,
@@ -102,33 +102,36 @@ CREATE TABLE IF NOT EXISTS contacts (
   name TEXT,
   country TEXT,
   abuse_email TEXT,
-  source TEXT,               -- rdap URL, 'override' or 'fallback'
+  source TEXT,               -- RDAP base URL
   fetched TEXT NOT NULL,
   UNIQUE (ip_version, start_hex, end_hex)
 );
 
-CREATE TABLE IF NOT EXISTS notifications (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id INTEGER NOT NULL,
-  draft_id TEXT NOT NULL UNIQUE,
-  recipient TEXT NOT NULL,
-  subject TEXT,
-  path TEXT,
-  sha256 TEXT,
-  created TEXT NOT NULL,
-  sent_at TEXT,
-  message_id TEXT,
-  status TEXT NOT NULL DEFAULT 'draft'   -- draft | sent | failed | superseded
+-- Known exploits per CVE, metadata only: Exploit-DB entries, Metasploit modules, GitHub PoC repos.
+CREATE TABLE IF NOT EXISTS exploits (
+  cve TEXT NOT NULL,
+  source TEXT NOT NULL,      -- exploitdb | metasploit | github
+  ref TEXT NOT NULL,         -- EDB id, module fullname, or repo full_name
+  title TEXT,
+  kind TEXT,                 -- EDB type / MSF module type
+  platform TEXT,
+  published TEXT,
+  verified INTEGER,          -- EDB verified flag
+  rank TEXT,                 -- MSF rank (excellent..manual)
+  stars INTEGER,             -- GitHub stars
+  url TEXT,
+  PRIMARY KEY (cve, source, ref)
 );
 
-CREATE TABLE IF NOT EXISTS notification_items (
-  notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
-  service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
-  priority TEXT,
-  PRIMARY KEY (notification_id, service_id)
+-- GitHub PoC index lookups (one per CVE), so absent results are cached too.
+CREATE TABLE IF NOT EXISTS poc_fetch (
+  cve TEXT PRIMARY KEY,
+  total INTEGER NOT NULL,
+  fetched TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS ix_contacts_range ON contacts(ip_version, start_hex, end_hex);
+CREATE INDEX IF NOT EXISTS ix_exploits_cve ON exploits(cve);
 """
 
 MIGRATIONS = [V1, V2]

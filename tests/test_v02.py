@@ -1,17 +1,13 @@
-"""v0.2: migrations, NVD, RDAP contacts, honeypots, notification drafts/sending, audit, purge."""
+"""v0.2: migrations, NVD, RDAP owner information, honeypots, audit, purge, CLI."""
 from __future__ import annotations
 
-import csv
 import json
 import sqlite3
-from email import policy
-from email.parser import BytesParser
 
 import pytest
-from helpers import RUN1, FakeShodan, banner, full_run, write_feeds
+from helpers import RUN1, FakeShodan, banner, full_run
 
-from scadawatch import audit, cli, contacts, db, notify, nvd, purge, score
-from scadawatch.config import ConfigError
+from scadawatch import audit, cli, contacts, db, nvd, purge, score
 
 # ---------------------------------------------------------------- helpers
 
@@ -86,36 +82,9 @@ class FakeHttp:
         return Resp(404)
 
 
-class FakeSMTP:
-    def __init__(self, fail_for=()):
-        self.sent = []
-        self.fail_for = set(fail_for)
-        self.tls = False
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def starttls(self):
-        self.tls = True
-
-    def login(self, u, p):
-        pass
-
-    def send_message(self, msg):
-        if msg["To"] in self.fail_for:
-            raise OSError("mailbox unavailable")
-        self.sent.append(msg)
-
-
 @pytest.fixture
 def ncfg(cfg, monkeypatch):
-    cfg.raw["notify"] = {"sender_name": "Test Sender", "sender_org": "Nordic Signal Research",
-                         "sender_email": "sender@example.org", "min_priority": "P2", "cooldown_days": 30}
-    cfg.raw["contacts"] = {"delay_seconds": 0}
-    monkeypatch.setenv("SMTP_HOST", "smtp.example.org")
+    cfg.raw["contacts"] = {"delay_seconds": 0, "min_priority": "P2"}
     monkeypatch.setattr(contacts.time, "sleep", lambda s: None)
     return cfg
 
@@ -127,17 +96,6 @@ def pipeline(cfg, results=RUN1, nvd_scores=None):
         score.score_run(con, cfg.rules, rid)
     contacts.resolve(cfg, con, rid, http=FakeHttp())
     return con, rid
-
-
-def approve_all(review):
-    rows = list(csv.DictReader(review.open(encoding="utf-8-sig")))
-    for r in rows:
-        r["approve"] = "yes"
-    with review.open("w", encoding="utf-8-sig", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
-    return rows
 
 
 # ---------------------------------------------------------------- database
@@ -152,7 +110,8 @@ def test_migrates_v1_database(tmp_path):
     con.close()
     con = db.connect(path)
     assert con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0] == str(db.SCHEMA_VERSION)
-    assert con.execute("SELECT contact_id, priority_notified FROM services").fetchone() is not None
+    assert con.execute("SELECT contact_id FROM services").fetchone() is not None
+    assert con.execute("SELECT COUNT(*) FROM exploits").fetchone()[0] == 0
     assert con.execute("SELECT COUNT(*) FROM cve_nvd").fetchone()[0] == 0
     db.connect(path)  # idempotent
 
@@ -231,144 +190,6 @@ def test_resolve_caches_per_network(ncfg):
     assert row[0] == "abuse@example-isp.fi"
 
 
-def test_recipient_precedence(ncfg):
-    svc = {"ip": "192.0.2.10", "asn": "AS64500"}
-    assert contacts.recipient_for(ncfg, svc, "abuse@x.fi") == ("abuse@x.fi", "rdap")
-    ncfg.raw["contacts"]["overrides"] = {"192.0.2.0/24": "ot@x.fi"}
-    assert contacts.recipient_for(ncfg, svc, "abuse@x.fi") == ("ot@x.fi", "override")
-    ncfg.raw["contacts"]["overrides"] = {"as64500": "soc@x.fi"}
-    assert contacts.recipient_for(ncfg, svc, "abuse@x.fi") == ("soc@x.fi", "override")
-    ncfg.raw["contacts"]["overrides"] = {}
-    assert contacts.recipient_for(ncfg, svc, None) == (None, "none")
-    ncfg.raw["contacts"]["fallback_email"] = "cert@example.gov"
-    assert contacts.recipient_for(ncfg, svc, None) == ("cert@example.gov", "fallback")
-
-
-# ---------------------------------------------------------------- drafts
-
-def test_draft_requires_sender(cfg):
-    con, rid = full_run(cfg, FakeShodan(RUN1))
-    with pytest.raises(ConfigError):
-        notify.draft(cfg, con, rid)
-
-
-def test_draft_groups_by_recipient_and_writes_eml(ncfg):
-    con, rid = pipeline(ncfg, nvd_scores={"CVE-2021-22779": 9.1})
-    review = notify.draft(ncfg, con, rid)
-    rows = list(csv.DictReader(review.open(encoding="utf-8-sig")))
-    assert len(rows) == 1 and rows[0]["recipient"] == "abuse@example-isp.fi"
-    assert rows[0]["services"] == "3" and rows[0]["p1"] == "2"
-    # 198.51.100.6 has no abuse address and no fallback -> unrouted
-    unrouted = list(csv.DictReader((review.parent / "unrouted.csv").open(encoding="utf-8-sig")))
-    assert [u["ip"] for u in unrouted] == ["198.51.100.6"]
-
-    msg = BytesParser(policy=policy.default).parsebytes((review.parent / rows[0]["file"]).read_bytes())
-    assert msg["To"] == "abuse@example-isp.fi" and msg["Subject"].startswith("[scadawatch]")
-    body = msg.get_body(preferencelist=("plain",)).get_content()
-    assert "Suosittelemme" in body and "We recommend" in body
-    assert "192.0.2.10:502/tcp" in body and "CISA KEV" in body
-    assert "Vendor advisory: https://vendor.example/advisory-1" in body
-    assert "$" not in body.split("Data:")[0]                       # every placeholder filled
-    att = next(msg.iter_attachments())
-    assert att.get_filename().endswith(".csv") and "192.0.2.21" in att.get_content()
-    assert 'event": "draft' in ncfg.audit_path.read_text(encoding="utf-8")
-
-
-def test_fallback_routes_unrouted(ncfg):
-    ncfg.raw["contacts"]["fallback_email"] = "cert@example.gov"
-    con, rid = pipeline(ncfg)
-    rows = list(csv.DictReader(notify.draft(ncfg, con, rid).open(encoding="utf-8-sig")))
-    assert {r["recipient"]: r["source"] for r in rows} == {
-        "abuse@example-isp.fi": "rdap", "cert@example.gov": "fallback"}
-
-
-def test_min_priority_p1_only(ncfg):
-    ncfg.raw["notify"]["min_priority"] = "P1"
-    con, rid = pipeline(ncfg)
-    rows = list(csv.DictReader(notify.draft(ncfg, con, rid).open(encoding="utf-8-sig")))
-    assert rows[0]["services"] == "2" and rows[0]["p2"] == "0"
-
-
-# ---------------------------------------------------------------- sending
-
-def test_send_only_approved_and_track(ncfg):
-    con, rid = pipeline(ncfg)
-    review = notify.draft(ncfg, con, rid)
-    smtp = FakeSMTP()
-    # nothing approved yet
-    assert notify.send(ncfg, con, review, assume_yes=True, smtp_factory=lambda: smtp)["sent"] == 0
-    approve_all(review)
-    stats = notify.send(ncfg, con, review, assume_yes=True, smtp_factory=lambda: smtp)
-    assert stats["sent"] == 1 and len(smtp.sent) == 1 and smtp.tls
-    assert smtp.sent[0]["Message-ID"].endswith("@example.org>")
-    notified = con.execute("SELECT COUNT(*) FROM services WHERE notified_at IS NOT NULL").fetchone()[0]
-    assert notified == 3
-    assert con.execute("SELECT status FROM notifications").fetchone()[0] == "sent"
-    ok, n, _ = audit.verify(ncfg.audit_path)
-    assert ok and n == 2                                            # draft + sent
-    # sending the same review again does nothing
-    assert notify.send(ncfg, con, review, assume_yes=True, smtp_factory=lambda: smtp)["skipped"] == 1
-
-
-def test_cooldown_and_escalation(ncfg):
-    con, rid = pipeline(ncfg)
-    review = notify.draft(ncfg, con, rid)
-    approve_all(review)
-    notify.send(ncfg, con, review, assume_yes=True, smtp_factory=FakeSMTP)
-    # next week, same banners: only the never-routed OPC UA box is still pending
-    con2, rid2 = pipeline(ncfg)
-    assert [s["ip"] for s in notify.eligible_services(ncfg, con2, rid2)] == ["198.51.100.6"]
-    # the Niagara box (P3, never notified) jumps to P2 via EPSS: it becomes eligible
-    write_feeds(ncfg.feeds_dir, epss_high="0.50")
-    con3, rid3 = pipeline(ncfg)
-    assert [s["ip"] for s in notify.eligible_services(ncfg, con3, rid3)] == ["198.51.100.5", "198.51.100.6"]
-
-
-def test_send_refuses_edited_recipient_and_supports_dry_run(ncfg):
-    con, rid = pipeline(ncfg)
-    review = notify.draft(ncfg, con, rid)
-    rows = approve_all(review)
-    eml = review.parent / rows[0]["file"]
-    smtp = FakeSMTP()
-    assert notify.send(ncfg, con, review, dry_run=True, smtp_factory=lambda: smtp)["sent"] == 0
-    assert smtp.sent == []
-    eml.write_bytes(eml.read_bytes().replace(b"To: abuse@example-isp.fi", b"To: someone@else.fi"))
-    stats = notify.send(ncfg, con, review, assume_yes=True, smtp_factory=lambda: smtp)
-    assert stats["skipped"] == 1 and smtp.sent == []
-
-
-def test_send_failure_is_recorded(ncfg):
-    con, rid = pipeline(ncfg)
-    review = notify.draft(ncfg, con, rid)
-    approve_all(review)
-    stats = notify.send(ncfg, con, review, assume_yes=True,
-                        smtp_factory=lambda: FakeSMTP(fail_for={"abuse@example-isp.fi"}))
-    assert stats["failed"] == 1
-    assert con.execute("SELECT status FROM notifications").fetchone()[0] == "failed"
-    assert con.execute("SELECT COUNT(*) FROM services WHERE notified_at IS NOT NULL").fetchone()[0] == 0
-
-
-def test_send_asks_for_confirmation(ncfg):
-    con, rid = pipeline(ncfg)
-    review = notify.draft(ncfg, con, rid)
-    approve_all(review)
-    smtp = FakeSMTP()
-    notify.send(ncfg, con, review, smtp_factory=lambda: smtp, confirm=lambda prompt: "n")
-    assert smtp.sent == []
-
-
-def test_review_csv_with_semicolons(ncfg):
-    """Excel in Finnish locale saves CSV with ';' separators."""
-    con, rid = pipeline(ncfg)
-    review = notify.draft(ncfg, con, rid)
-    rows = approve_all(review)
-    with review.open("w", encoding="utf-8-sig", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0]), delimiter=";")
-        w.writeheader()
-        w.writerows(rows)
-    assert notify.send(ncfg, con, review, assume_yes=True, smtp_factory=FakeSMTP)["sent"] == 1
-
-
 # ---------------------------------------------------------------- audit and purge
 
 def test_audit_detects_tampering(tmp_path):
@@ -409,23 +230,6 @@ def test_cli_status_and_audit(ncfg, capsys):
     assert cli.main(["-c", cfgfile, "audit"]) == 0
 
 
-def test_cli_init_writes_template(tmp_path):
+def test_cli_init_writes_templates(tmp_path):
     assert cli.main(["init", str(tmp_path)]) == 0
-    assert (tmp_path / "notify_template.txt").read_text(encoding="utf-8").startswith("Subject:")
-
-
-def test_escalation_bypasses_cooldown(ncfg):
-    con, rid = pipeline(ncfg)
-    review = notify.draft(ncfg, con, rid)
-    approve_all(review)
-    notify.send(ncfg, con, review, assume_yes=True, smtp_factory=FakeSMTP)
-    # 192.0.2.21 (Modbus, notified as P2) now shows a KEV CVE -> P1, inside the cooldown
-    run2 = {k: [dict(b) for b in v] for k, v in RUN1.items()}
-    for b in run2["port:502"]:
-        if b["ip_str"] == "192.0.2.21":
-            b["vulns"] = {"CVE-2099-9999": {"cvss": 7.0}}
-    con2, rid2 = pipeline(ncfg, results=run2)
-    ips = [s["ip"] for s in notify.eligible_services(ncfg, con2, rid2)]
-    assert "192.0.2.21" in ips
-    row = con2.execute("SELECT priority, priority_notified FROM services WHERE ip='192.0.2.21'").fetchone()
-    assert (row["priority"], row["priority_notified"]) == ("P1", "P2")
+    assert (tmp_path / "config.yaml").exists() and (tmp_path / "rules.yaml").exists()

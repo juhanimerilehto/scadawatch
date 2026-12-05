@@ -30,11 +30,11 @@ def _last_hash(path: Path) -> str:
     return json.loads(last)["hash"] if last else GENESIS
 
 
-def append(path: Path, event: str, **data) -> dict:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    entry = {"ts": now(), "event": event, "data": data, "prev": _last_hash(path)}
+def append(log_path: Path, event: str, **data) -> dict:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    entry = {"ts": now(), "event": event, "data": data, "prev": _last_hash(log_path)}
     entry["hash"] = _digest(entry)
-    with path.open("a", encoding="utf-8") as fh:
+    with log_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n")
     return entry
 

@@ -1,4 +1,4 @@
-"""Report stage: CSV of findings plus a Markdown summary grouped for notification."""
+"""Report stage: CSV of findings plus a Markdown summary grouped by network owner."""
 from __future__ import annotations
 
 import csv
@@ -12,8 +12,8 @@ log = logging.getLogger(__name__)
 COLUMNS = [
     "priority", "status", "ip", "port", "transport", "protocol", "confidence", "product", "version",
     "org", "isp", "asn", "country", "city", "hostnames", "cve_count", "kev_cves", "max_epss",
-    "max_cvss", "public_exploit_cves", "top_cves", "cwes", "vendor_advisories", "abuse_contact",
-    "notified_at", "reasons", "first_seen", "last_seen",
+    "max_cvss", "public_exploit_cves", "exploit_count", "poc_repos", "top_cves", "cwes", "vendor_advisories",
+    "network_owner", "abuse_contact", "reasons", "first_seen", "last_seen",
 ]
 
 
@@ -22,14 +22,16 @@ def rows_for_run(con: sqlite3.Connection, run_id: int, only_actionable: bool = T
     if only_actionable:
         where += " AND s.status IN ('new', 'changed', 'escalated')"
     services = con.execute(
-        f"SELECT s.*, c.abuse_email FROM services s LEFT JOIN contacts c ON c.id = s.contact_id WHERE {where} "
+        f"SELECT s.*, c.abuse_email, c.name AS net_name FROM services s LEFT JOIN contacts c ON c.id = s.contact_id "
+        f"WHERE {where} "
         "ORDER BY s.priority, s.asn, s.ip, s.port", (run_id,)
     ).fetchall()
     out = []
     for s in services:
         cves = con.execute(
             "SELECT sc.cve, COALESCE(n.cvss, sc.cvss) AS cvss, n.cwes, n.advisories, ci.kev, ci.epss, "
-            "ci.exploitdb, ci.metasploit FROM service_cves sc LEFT JOIN cve_intel ci ON ci.cve = sc.cve "
+            "ci.exploitdb, ci.metasploit, (SELECT total FROM poc_fetch p WHERE p.cve = sc.cve) AS pocs "
+            "FROM service_cves sc LEFT JOIN cve_intel ci ON ci.cve = sc.cve "
             "LEFT JOIN cve_nvd n ON n.cve = sc.cve WHERE sc.service_id=? "
             "ORDER BY ci.kev DESC, ci.epss DESC, COALESCE(n.cvss, sc.cvss) DESC", (s["id"],)
         ).fetchall()
@@ -53,8 +55,10 @@ def rows_for_run(con: sqlite3.Connection, run_id: int, only_actionable: bool = T
             "vendor_advisories": " ".join(
                 dict.fromkeys(u for c in cves for u in (c["advisories"] or "").splitlines() if u)
             ),
+            "exploit_count": sum((c["exploitdb"] or 0) + (c["metasploit"] or 0) for c in cves),
+            "poc_repos": sum(c["pocs"] or 0 for c in cves),
+            "network_owner": s["net_name"] or "",
             "abuse_contact": s["abuse_email"] or "",
-            "notified_at": s["notified_at"] or "",
         })
     return out
 
@@ -137,7 +141,7 @@ def write(con: sqlite3.Connection, run_id: int, out_dir: Path, only_actionable: 
         "",
         "---",
         "Passive data from Shodan; no host was contacted. EPSS data from FIRST (first.org/epss), "
-        "KEV from CISA, CVSS/CWE from NIST NVD. Reports never send anything; see `scadawatch notify`.",
+        "KEV from CISA, CVSS/CWE from NIST NVD. Per-host detail: `scadawatch map`.",
         "",
     ]
     md_path.write_text("\n".join(lines), encoding="utf-8")

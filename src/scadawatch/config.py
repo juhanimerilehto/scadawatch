@@ -22,31 +22,22 @@ DEFAULTS: dict[str, dict] = {
         "max_lookups_per_run": 300,
     },
     "contacts": {
+        "enabled": True,
         "bootstrap_v4": "https://data.iana.org/rdap/ipv4.json",
         "bootstrap_v6": "https://data.iana.org/rdap/ipv6.json",
         "max_age_days": 90,
         "delay_seconds": 1.0,
-        "overrides": {},
-        "fallback_email": "",
+        "min_priority": "P3",
     },
-    "notify": {
-        "min_priority": "P2",
-        "cooldown_days": 30,
-        "template": "notify_template.txt",
-        "sender_name": "",
-        "sender_org": "",
-        "sender_email": "",
-        "reply_to": "",
-        "subject_prefix": "[scadawatch]",
+    "pocs": {
+        "enabled": True,
+        "url": "https://raw.githubusercontent.com/nomi-sec/PoC-in-GitHub/master/{year}/{cve}.json",
+        "max_age_days": 7,
+        "max_lookups_per_run": 500,
+        "keep_top": 10,
+        "delay_seconds": 0.2,
     },
-    "smtp": {
-        "host_env": "SMTP_HOST",
-        "port_env": "SMTP_PORT",
-        "user_env": "SMTP_USER",
-        "password_env": "SMTP_PASSWORD",
-        "starttls": True,
-    },
-    "retention": {"services_days": 180, "raw_days": 90, "notifications_days": 730},
+    "retention": {"services_days": 180, "raw_days": 90, "maps_days": 365},
     "filters": {"drop_honeypots": True},
 }
 
@@ -58,12 +49,17 @@ class Protocol:
     ports: list[int]
     unauthenticated: bool
     port_fallback: bool
+    notes: str = ""
 
 
 @dataclass
 class Rules:
     protocols: list[Protocol]
     priority: dict
+    threats: list[dict] = field(default_factory=list)
+
+    def protocol(self, name: str) -> Protocol | None:
+        return next((p for p in self.protocols if p.name == name), None)
 
     def classify(self, module: str | None, port: int) -> tuple[Protocol | None, str]:
         """Return (protocol, confidence). Module match beats port match."""
@@ -148,12 +144,13 @@ def load_rules(path: Path) -> Rules:
             ports=[int(x) for x in p.get("ports", [])],
             unauthenticated=bool(p.get("unauthenticated", False)),
             port_fallback=bool(p.get("port_fallback", False)),
+            notes=str(p.get("notes", "")),
         )
         for p in data.get("protocols", [])
     ]
     if not protos:
         raise ConfigError(f"No protocols defined in {path}")
-    return Rules(protocols=protos, priority=data.get("priority", {}))
+    return Rules(protocols=protos, priority=data.get("priority", {}), threats=data.get("threats") or [])
 
 
 def load_config(path: str | Path) -> Config:

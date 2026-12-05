@@ -32,6 +32,7 @@ feeds:
   exploitdb_url: https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv
   metasploit_url: https://raw.githubusercontent.com/rapid7/metasploit-framework/master/db/modules_metadata_base.json
   cwe_url: https://cwe.mitre.org/data/xml/cwec_latest.xml.zip
+  capec_url: https://capec.mitre.org/data/xml/capec_latest.xml
 
 storage:
   db: data/scadawatch.db
@@ -51,33 +52,18 @@ nvd:
   max_lookups_per_run: 300
 
 contacts:
+  enabled: true              # RDAP network-owner information shown in the map (nothing is sent)
+  min_priority: P3           # look up owners for hosts at or above this priority
   max_age_days: 90           # RDAP answers are cached per network for this long
   delay_seconds: 1.0         # pause between RDAP queries
-  # Route specific networks yourself. Keys: an ASN or a CIDR.
-  overrides: {}
-  #   AS64500: soc@example.fi
-  #   192.0.2.0/24: ot-security@example.fi
-  # Used when RDAP gives no abuse address, e.g. your national CERT's reporting address.
-  fallback_email: ""
 
-notify:
-  min_priority: P2           # P1 = only P1; P2 = P1 and P2; P3 = everything
-  cooldown_days: 30          # don't re-notify a service sooner, unless its priority rose
-  template: notify_template.txt
-  sender_name: ""            # required for drafts, e.g. "Juhani Merilehto"
-  sender_org: ""             # e.g. "Nordic Signal Research"
-  sender_email: ""           # the From address
-  reply_to: ""
-  subject_prefix: "[scadawatch]"
-
-smtp:                        # only names of environment variables; no secrets in this file
-  host_env: SMTP_HOST
-  port_env: SMTP_PORT        # default 587
-  user_env: SMTP_USER
-  password_env: SMTP_PASSWORD
-  starttls: true
+pocs:
+  enabled: true              # GitHub PoC repositories per CVE from the nomi-sec index (metadata only)
+  max_age_days: 7
+  max_lookups_per_run: 500
+  keep_top: 10               # store the N most-starred repos per CVE (the total is always kept)
 
 retention:
   services_days: 180         # forget services not seen for this long
   raw_days: 90               # delete raw Shodan banner files
-  notifications_days: 730    # keep sent-notification records two years
+  maps_days: 365             # delete generated map folders

@@ -72,10 +72,15 @@ def write_feeds(d: Path, epss_high="0.05"):
         fh.write(f"CVE-2022-0001,{epss_high},0.50\nCVE-2023-0002,0.20,0.95\n")
     with (d / "exploitdb.csv").open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["id", "file", "description", "codes"])
-        w.writerow(["1", "x", "S7 DoS", "CVE-2019-10929;OSVDB-1"])
+        w.writerow(["id", "file", "description", "date_published", "type", "platform", "verified", "codes"])
+        w.writerow(["47001", "x", "Siemens S7 - Denial of Service", "2019-10-10", "dos", "hardware", "1",
+                    "CVE-2019-10929;OSVDB-1"])
     (d / "metasploit.json").write_text(json.dumps({
-        "auxiliary/scanner/x": {"references": ["CVE-2019-10929", "URL-https://example.org"]},
+        "auxiliary_scanner_scada_s7_dos": {
+            "name": "Siemens S7 Denial of Service", "fullname": "auxiliary/scanner/scada/s7_dos",
+            "type": "auxiliary", "rank": 300, "disclosure_date": "2019-10-08",
+            "path": "/modules/auxiliary/scanner/scada/s7_dos.rb",
+            "references": ["CVE-2019-10929", "URL-https://example.org"]},
     }), encoding="utf-8")
 
 

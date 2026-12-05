@@ -1,12 +1,9 @@
-"""Abuse-contact resolution via RDAP (the structured successor of WHOIS).
+"""Network-owner information via RDAP (the structured successor of WHOIS), for the analyst.
 
-The IANA bootstrap files map each IP block to its regional registry (RIPE, ARIN, ...). One
-RDAP query per network is cached in SQLite and reused for every address in that range, so a
-/24 full of PLCs costs a single lookup. Contacts are looked up only for services that would be
-notified (priority at or above notify.min_priority).
-
-Recipient precedence at notification time: config override (ASN or CIDR) > RDAP abuse contact >
-contacts.fallback_email (for example your national CERT).
+The IANA bootstrap files map each IP block to its regional registry (RIPE, ARIN, ...). One RDAP
+query per network is cached in SQLite and reused for every address in that range, so a /24 full
+of PLCs costs a single lookup. Each host's map then shows the registered network, owner, registry
+and abuse contact. Nothing is ever sent to anyone.
 """
 from __future__ import annotations
 
@@ -160,9 +157,12 @@ def lookup(http, base: str, ip: str, delay: float) -> dict | None:
 
 
 def resolve(cfg: Config, con: sqlite3.Connection, run_id: int, http=None, bootstrap: Bootstrap | None = None) -> dict:
-    """Attach a contact to every notifiable service of the run. Returns counters."""
-    conf, nconf = cfg.section("contacts"), cfg.section("notify")
-    max_rank = PRIORITY_RANK.get(nconf["min_priority"], 2)
+    """Attach RDAP owner information to services of the run. Returns counters."""
+    conf = cfg.section("contacts")
+    if not conf.get("enabled", True):
+        log.info("RDAP owner lookups disabled")
+        return {"services": 0, "cached": 0, "queried": 0, "no_abuse": 0, "failed": 0}
+    max_rank = PRIORITY_RANK.get(conf.get("min_priority", "P3"), 3)
     fresh_after = days_ago(float(conf["max_age_days"]))
     services = [
         s for s in con.execute("SELECT id, ip, priority FROM services WHERE last_run_id=?", (run_id,))
@@ -176,8 +176,13 @@ def resolve(cfg: Config, con: sqlite3.Connection, run_id: int, http=None, bootst
         import httpx
 
         http = httpx.Client(timeout=30, follow_redirects=True, headers={"User-Agent": "scadawatch/0.2"})
+    seen_ips: dict[str, int] = {}
     try:
         for s in services:
+            if s["ip"] in seen_ips:
+                con.execute("UPDATE services SET contact_id=? WHERE id=?", (seen_ips[s["ip"]], s["id"]))
+                stats["cached"] += 1
+                continue
             row = cached_contact(con, s["ip"], fresh_after)
             if row is None:
                 if bootstrap is None:
@@ -213,6 +218,7 @@ def resolve(cfg: Config, con: sqlite3.Connection, run_id: int, http=None, bootst
             else:
                 stats["cached"] += 1
             if row is not None:
+                seen_ips[s["ip"]] = row["id"]
                 con.execute("UPDATE services SET contact_id=? WHERE id=?", (row["id"], s["id"]))
         con.commit()
     finally:
@@ -223,27 +229,3 @@ def resolve(cfg: Config, con: sqlite3.Connection, run_id: int, http=None, bootst
         stats["services"], stats["cached"], stats["queried"], stats["no_abuse"], stats["failed"],
     )
     return stats
-
-
-def recipient_for(cfg: Config, service: sqlite3.Row | dict, contact_email: str | None) -> tuple[str | None, str]:
-    """Return (email, source) for a service by override > RDAP > fallback."""
-    conf = cfg.section("contacts")
-    overrides = conf.get("overrides") or {}
-    asn = (service["asn"] or "").upper()
-    if asn and asn in {k.upper(): v for k, v in overrides.items()}:
-        return {k.upper(): v for k, v in overrides.items()}[asn], "override"
-    try:
-        addr = ipaddress.ip_address(service["ip"])
-        for key, email in overrides.items():
-            if "/" in key:
-                try:
-                    if addr in ipaddress.ip_network(key, strict=False):
-                        return email, "override"
-                except ValueError:
-                    continue
-    except ValueError:
-        pass
-    if contact_email:
-        return contact_email, "rdap"
-    fb = (conf.get("fallback_email") or "").strip()
-    return (fb, "fallback") if fb else (None, "none")
