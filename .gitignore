@@ -1,6 +1,15 @@
+# working data and local configs (never commit findings or settings with addresses)
 data/
 *.db
+/config.yaml
+/rules.yaml
+/notify_template.txt
+ci-work/
+
+# python
 __pycache__/
 *.egg-info/
 .pytest_cache/
-config.yaml
+.ruff_cache/
+build/
+dist/

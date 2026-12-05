@@ -1,0 +1,83 @@
+# scadawatch configuration. Paths are relative to this file.
+
+shodan:
+  api_key_env: SHODAN_API_KEY      # the key itself is never stored in this file
+  # Appended to every query. Keep it narrow: country, ASN or network.
+  # Examples: 'country:FI'   'asn:AS1759'   'net:192.0.2.0/24'
+  scope: "country:FI"
+  allow_global: false              # refuse to run with an empty scope unless true
+  max_results_per_query: 500       # Shodan pages are 100 results = 1 query credit
+  max_query_credits: 50            # abort the run if the estimate is higher
+
+# Passive Shodan queries. 'tag:ics' needs a plan that supports the tag filter;
+# the port queries work on any paid plan. Protocol is classified from the
+# banner afterwards, so a port query that hits a web server is filtered out.
+queries:
+  - { name: ics-tag,    query: "tag:ics" }
+  - { name: modbus,     query: "port:502" }
+  - { name: s7,         query: "port:102" }
+  - { name: dnp3,       query: "port:20000" }
+  - { name: iec104,     query: "port:2404" }
+  - { name: bacnet,     query: "port:47808" }
+  - { name: ethernetip, query: "port:44818" }
+  - { name: fox,        query: "port:1911,4911" }
+  - { name: opcua,      query: "port:4840" }
+  - { name: unitronics, query: "port:20256" }
+
+feeds:
+  dir: data/feeds
+  max_age_hours: 24
+  kev_url: https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+  epss_url: https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
+  exploitdb_url: https://gitlab.com/exploit-database/exploitdb/-/raw/main/files_exploits.csv
+  metasploit_url: https://raw.githubusercontent.com/rapid7/metasploit-framework/master/db/modules_metadata_base.json
+  cwe_url: https://cwe.mitre.org/data/xml/cwec_latest.xml.zip
+
+storage:
+  db: data/scadawatch.db
+  raw_dir: data/raw          # raw Shodan banners, gzipped JSONL per run
+  out_dir: data/out          # reports
+
+rules: rules.yaml
+
+
+filters:
+  drop_honeypots: true       # skip banners Shodan tags as honeypots
+
+nvd:
+  enabled: true
+  api_key_env: NVD_API_KEY   # optional; without a key lookups are ~10x slower
+  max_age_days: 30           # re-fetch cached CVE records after this
+  max_lookups_per_run: 300
+
+contacts:
+  max_age_days: 90           # RDAP answers are cached per network for this long
+  delay_seconds: 1.0         # pause between RDAP queries
+  # Route specific networks yourself. Keys: an ASN or a CIDR.
+  overrides: {}
+  #   AS64500: soc@example.fi
+  #   192.0.2.0/24: ot-security@example.fi
+  # Used when RDAP gives no abuse address, e.g. your national CERT's reporting address.
+  fallback_email: ""
+
+notify:
+  min_priority: P2           # P1 = only P1; P2 = P1 and P2; P3 = everything
+  cooldown_days: 30          # don't re-notify a service sooner, unless its priority rose
+  template: notify_template.txt
+  sender_name: ""            # required for drafts, e.g. "Juhani Merilehto"
+  sender_org: ""             # e.g. "Nordic Signal Research"
+  sender_email: ""           # the From address
+  reply_to: ""
+  subject_prefix: "[scadawatch]"
+
+smtp:                        # only names of environment variables; no secrets in this file
+  host_env: SMTP_HOST
+  port_env: SMTP_PORT        # default 587
+  user_env: SMTP_USER
+  password_env: SMTP_PASSWORD
+  starttls: true
+
+retention:
+  services_days: 180         # forget services not seen for this long
+  raw_days: 90               # delete raw Shodan banner files
+  notifications_days: 730    # keep sent-notification records two years

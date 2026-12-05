@@ -12,7 +12,8 @@ log = logging.getLogger(__name__)
 COLUMNS = [
     "priority", "status", "ip", "port", "transport", "protocol", "confidence", "product", "version",
     "org", "isp", "asn", "country", "city", "hostnames", "cve_count", "kev_cves", "max_epss",
-    "max_cvss", "public_exploit_cves", "top_cves", "reasons", "first_seen", "last_seen",
+    "max_cvss", "public_exploit_cves", "top_cves", "cwes", "vendor_advisories", "abuse_contact",
+    "notified_at", "reasons", "first_seen", "last_seen",
 ]
 
 
@@ -21,15 +22,16 @@ def rows_for_run(con: sqlite3.Connection, run_id: int, only_actionable: bool = T
     if only_actionable:
         where += " AND s.status IN ('new', 'changed', 'escalated')"
     services = con.execute(
-        f"SELECT * FROM services s WHERE {where} "
+        f"SELECT s.*, c.abuse_email FROM services s LEFT JOIN contacts c ON c.id = s.contact_id WHERE {where} "
         "ORDER BY s.priority, s.asn, s.ip, s.port", (run_id,)
     ).fetchall()
     out = []
     for s in services:
         cves = con.execute(
-            "SELECT sc.cve, sc.cvss, ci.kev, ci.epss, ci.exploitdb, ci.metasploit "
-            "FROM service_cves sc LEFT JOIN cve_intel ci ON ci.cve = sc.cve WHERE sc.service_id=? "
-            "ORDER BY ci.kev DESC, ci.epss DESC, sc.cvss DESC", (s["id"],)
+            "SELECT sc.cve, COALESCE(n.cvss, sc.cvss) AS cvss, n.cwes, n.advisories, ci.kev, ci.epss, "
+            "ci.exploitdb, ci.metasploit FROM service_cves sc LEFT JOIN cve_intel ci ON ci.cve = sc.cve "
+            "LEFT JOIN cve_nvd n ON n.cve = sc.cve WHERE sc.service_id=? "
+            "ORDER BY ci.kev DESC, ci.epss DESC, COALESCE(n.cvss, sc.cvss) DESC", (s["id"],)
         ).fetchall()
         epss = [c["epss"] for c in cves if c["epss"] is not None]
         cvss = [c["cvss"] for c in cves if c["cvss"] is not None]
@@ -47,6 +49,12 @@ def rows_for_run(con: sqlite3.Connection, run_id: int, only_actionable: bool = T
                 c["cve"] for c in cves if (c["exploitdb"] or 0) + (c["metasploit"] or 0) > 0
             ),
             "top_cves": " ".join(c["cve"] for c in cves[:5]),
+            "cwes": " ".join(sorted({cw for c in cves for cw in (c["cwes"] or "").split()})),
+            "vendor_advisories": " ".join(
+                dict.fromkeys(u for c in cves for u in (c["advisories"] or "").splitlines() if u)
+            ),
+            "abuse_contact": s["abuse_email"] or "",
+            "notified_at": s["notified_at"] or "",
         })
     return out
 
@@ -91,7 +99,8 @@ def write(con: sqlite3.Connection, run_id: int, out_dir: Path, only_actionable: 
         "",
         f"- Scope: `{run['scope']}`",
         f"- Started: {run['started']}, finished: {run['finished']}",
-        f"- Banners read: {run['banners']}, ICS services: {run['services']}, credits estimated: {run['credits_est']}",
+        f"- Banners read: {run['banners']}, honeypots dropped: {run['honeypots'] or 0}, "
+        f"ICS services: {run['services']}, credits estimated: {run['credits_est']}",
         f"- Priority: P1 {prio['P1']}, P2 {prio['P2']}, P3 {prio['P3']}",
         f"- Status: new {status['new']}, changed {status['changed']}, escalated {status['escalated']}, "
         f"unchanged {status['unchanged']}",
@@ -128,7 +137,7 @@ def write(con: sqlite3.Connection, run_id: int, out_dir: Path, only_actionable: 
         "",
         "---",
         "Passive data from Shodan; no host was contacted. EPSS data from FIRST (first.org/epss), "
-        "KEV from CISA. Dry run: nothing has been sent.",
+        "KEV from CISA, CVSS/CWE from NIST NVD. Reports never send anything; see `scadawatch notify`.",
         "",
     ]
     md_path.write_text("\n".join(lines), encoding="utf-8")

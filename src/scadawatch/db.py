@@ -1,13 +1,15 @@
-"""SQLite state: services seen, their CVEs, CVE intelligence and run history."""
+"""SQLite state with versioned migrations.
+
+Tables: runs, services, service_cves, cve_intel (feeds), cve_nvd (NVD), contacts (RDAP),
+notifications and notification_items.
+"""
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
-
-SCHEMA = """
+V1 = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -41,10 +43,10 @@ CREATE TABLE IF NOT EXISTS services (
   last_seen TEXT NOT NULL,
   last_run_id INTEGER,
   fingerprint TEXT,
-  status TEXT,                 -- new | changed | escalated | unchanged
+  status TEXT,
   priority TEXT,
   reasons TEXT,
-  notified_at TEXT,            -- set by the notify stage (v0.2)
+  notified_at TEXT,
   UNIQUE (ip, port, transport)
 );
 
@@ -71,9 +73,97 @@ CREATE INDEX IF NOT EXISTS ix_services_run ON services(last_run_id);
 CREATE INDEX IF NOT EXISTS ix_service_cves_cve ON service_cves(cve);
 """
 
+V2 = """
+ALTER TABLE runs ADD COLUMN honeypots INTEGER DEFAULT 0;
+ALTER TABLE services ADD COLUMN contact_id INTEGER REFERENCES contacts(id);
+ALTER TABLE services ADD COLUMN priority_notified TEXT;
+
+CREATE TABLE IF NOT EXISTS cve_nvd (
+  cve TEXT PRIMARY KEY,
+  cvss REAL,
+  cvss_version TEXT,
+  severity TEXT,
+  vector TEXT,
+  cwes TEXT,               -- space-separated CWE ids, e.g. 'CWE-306 CWE-287'
+  description TEXT,
+  advisories TEXT,         -- newline-separated vendor advisory URLs
+  published TEXT,
+  status TEXT,             -- found | not_found
+  fetched TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS contacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ip_version INTEGER NOT NULL,
+  start_hex TEXT NOT NULL,   -- network start, 32 hex chars, so v4 and v6 compare as text
+  end_hex TEXT NOT NULL,
+  cidr TEXT,
+  handle TEXT,
+  name TEXT,
+  country TEXT,
+  abuse_email TEXT,
+  source TEXT,               -- rdap URL, 'override' or 'fallback'
+  fetched TEXT NOT NULL,
+  UNIQUE (ip_version, start_hex, end_hex)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL,
+  draft_id TEXT NOT NULL UNIQUE,
+  recipient TEXT NOT NULL,
+  subject TEXT,
+  path TEXT,
+  sha256 TEXT,
+  created TEXT NOT NULL,
+  sent_at TEXT,
+  message_id TEXT,
+  status TEXT NOT NULL DEFAULT 'draft'   -- draft | sent | failed | superseded
+);
+
+CREATE TABLE IF NOT EXISTS notification_items (
+  notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+  service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  priority TEXT,
+  PRIMARY KEY (notification_id, service_id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_contacts_range ON contacts(ip_version, start_hex, end_hex);
+"""
+
+MIGRATIONS = [V1, V2]
+SCHEMA_VERSION = len(MIGRATIONS)
+
 
 def now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def days_ago(days: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+
+
+def _version(con: sqlite3.Connection) -> int:
+    has_meta = con.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+    ).fetchone()
+    if not has_meta:
+        return 0
+    row = con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    return int(row[0]) if row else 0
+
+
+def migrate(con: sqlite3.Connection) -> int:
+    current = _version(con)
+    for i, script in enumerate(MIGRATIONS[current:], start=current + 1):
+        with con:
+            con.executescript(script)
+            con.execute(
+                "INSERT INTO meta(key, value) VALUES ('schema_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(i),),
+            )
+    return _version(con)
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -81,11 +171,7 @@ def connect(path: Path) -> sqlite3.Connection:
     con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
-    con.executescript(SCHEMA)
-    con.execute(
-        "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
-    )
-    con.commit()
+    migrate(con)
     return con
 
 

@@ -1,0 +1,52 @@
+Subject: Internetiin avoimia automaatiojärjestelmiä verkossanne / Internet-exposed industrial control systems in your network ($orgs_short)
+
+Hei,
+
+(English below)
+
+Tunnistimme julkisesti saatavilla olevasta Shodan-hakupalvelun aineistosta $count teollisuus- tai rakennusautomaation palvelua, jotka näyttävät olevan suoraan saavutettavissa internetistä verkossanne ($orgs).
+
+Emme ole ottaneet yhteyttä laitteisiin emmekä yrittäneet kirjautua niihin. Tiedot perustuvat yksinomaan Shodanin keräämiin julkisiin tietoihin. Haavoittuvuudet on päätelty ilmoitetuista ohjelmistoversioista, joten niissä voi olla virheitä.
+
+Monet näistä protokollista (esim. Modbus, S7, DNP3, BACnet) eivät tue tunnistautumista lainkaan, joten internetiin avoin laite voi olla kenen tahansa luettavissa ja ohjattavissa.
+
+Suosittelemme:
+1. Poistakaa palvelut julkisesta internetistä tai rajatkaa pääsy palomuurilla tunnettuihin osoitteisiin tai VPN:n taakse.
+2. Päivittäkää laitteet valmistajan tiedotteen mukaisesti (linkit alla).
+3. Jos havainto on CISA KEV -listalla (aktiivisesti hyödynnetty haavoittuvuus), tarkistakaa laitteen lokit ja asetukset luvattoman käytön varalta.
+
+Yhteenveto: P1 (kiireellinen) $p1, P2 (korkea) $p2, P3 (muu) $p3. Yksityiskohdat ovat alla ja liitteenä olevassa CSV-tiedostossa.
+
+Jos tämä osoite ei ole oikea vastaanottaja tai ette halua vastaavia ilmoituksia jatkossa, vastatkaa tähän viestiin.
+
+----------------------------------------------------------------------
+
+Hello,
+
+Using publicly available data from the Shodan search engine, we identified $count industrial or building-automation services that appear to be directly reachable from the internet in your network ($orgs).
+
+We did not connect to or try to log in to any device. The information comes only from Shodan's public data. Vulnerabilities are inferred from reported software versions and may contain errors.
+
+Many of these protocols (e.g. Modbus, S7, DNP3, BACnet) have no authentication at all, so an exposed device may be readable and controllable by anyone.
+
+We recommend:
+1. Remove the services from the public internet, or restrict access with a firewall to known addresses or behind a VPN.
+2. Update the devices according to the vendor advisory (links below).
+3. If a finding is on the CISA KEV list (actively exploited), review the device's logs and configuration for signs of unauthorised access.
+
+Summary: P1 (urgent) $p1, P2 (high) $p2, P3 (other) $p3. Details below and in the attached CSV.
+
+If this address is not the right recipient, or you would rather not receive such notices, please reply to this message.
+
+======================================================================
+Havainnot / Findings
+======================================================================
+$findings
+
+--
+$sender_name
+$sender_org
+$sender_email
+
+Ref: $draft_id
+Data: Shodan (shodan.io), CISA KEV, FIRST EPSS (first.org/epss), NIST NVD.

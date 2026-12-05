@@ -21,6 +21,7 @@ protocols:
   - { name: HART-IP,          modules: [hart],                ports: [5094],       unauthenticated: true,  port_fallback: false }
   - { name: Red Lion Crimson, modules: [crimson],             ports: [789],        unauthenticated: true,  port_fallback: false }
   - { name: GE SRTP,          modules: [general-electric-srtp, srtp], ports: [18245], unauthenticated: true, port_fallback: false }
+  - { name: Unitronics PCOM,  modules: [pcom, unitronics],    ports: [20256],      unauthenticated: true,  port_fallback: true }
 
 # Priorities, most severe first. The first rule that matches wins.
 priority:

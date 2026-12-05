@@ -28,6 +28,11 @@ FILES = {
     "epss": ("epss_url", "epss.csv.gz"),
     "exploitdb": ("exploitdb_url", "exploitdb.csv"),
     "metasploit": ("metasploit_url", "metasploit.json"),
+    "cwe": ("cwe_url", "cwe.xml.zip"),
+}
+
+DEFAULT_URLS = {
+    "cwe_url": "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip",
 }
 
 
@@ -43,14 +48,14 @@ def refresh(cfg: Config, force: bool = False) -> dict[str, Path]:
     d.mkdir(parents=True, exist_ok=True)
     max_age = float(cfg.feeds.get("max_age_hours", 24))
     paths = {}
-    with httpx.Client(follow_redirects=True, timeout=120, headers={"User-Agent": "scadawatch/0.1"}) as http:
+    with httpx.Client(follow_redirects=True, timeout=120, headers={"User-Agent": "scadawatch/0.2"}) as http:
         for name, (url_key, fname) in FILES.items():
             path = d / fname
             paths[name] = path
             if not force and _fresh(path, max_age):
                 log.info("feed %-10s fresh (%s)", name, path.name)
                 continue
-            url = cfg.feeds.get(url_key)
+            url = cfg.feeds.get(url_key) or DEFAULT_URLS.get(url_key)
             if not url:
                 log.warning("feed %-10s no URL configured; skipped", name)
                 continue

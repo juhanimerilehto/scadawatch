@@ -12,6 +12,45 @@ class ConfigError(Exception):
     pass
 
 
+# Sections added after v0.1 get defaults, so older config files keep working.
+DEFAULTS: dict[str, dict] = {
+    "nvd": {
+        "enabled": True,
+        "api_key_env": "NVD_API_KEY",
+        "url": "https://services.nvd.nist.gov/rest/json/cves/2.0",
+        "max_age_days": 30,
+        "max_lookups_per_run": 300,
+    },
+    "contacts": {
+        "bootstrap_v4": "https://data.iana.org/rdap/ipv4.json",
+        "bootstrap_v6": "https://data.iana.org/rdap/ipv6.json",
+        "max_age_days": 90,
+        "delay_seconds": 1.0,
+        "overrides": {},
+        "fallback_email": "",
+    },
+    "notify": {
+        "min_priority": "P2",
+        "cooldown_days": 30,
+        "template": "notify_template.txt",
+        "sender_name": "",
+        "sender_org": "",
+        "sender_email": "",
+        "reply_to": "",
+        "subject_prefix": "[scadawatch]",
+    },
+    "smtp": {
+        "host_env": "SMTP_HOST",
+        "port_env": "SMTP_PORT",
+        "user_env": "SMTP_USER",
+        "password_env": "SMTP_PASSWORD",
+        "starttls": True,
+    },
+    "retention": {"services_days": 180, "raw_days": 90, "notifications_days": 730},
+    "filters": {"drop_honeypots": True},
+}
+
+
 @dataclass
 class Protocol:
     name: str
@@ -49,6 +88,15 @@ class Config:
     storage: dict
     rules: Rules
     raw: dict = field(repr=False, default_factory=dict)
+
+    def section(self, name: str) -> dict:
+        merged = dict(DEFAULTS.get(name, {}))
+        merged.update(self.raw.get(name) or {})
+        return merged
+
+    @property
+    def audit_path(self) -> Path:
+        return self.path(self.storage.get("audit", "data/audit.jsonl"))
 
     def path(self, rel: str) -> Path:
         p = Path(rel)

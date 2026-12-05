@@ -54,8 +54,9 @@ def score_run(con: sqlite3.Connection, rules: Rules, run_id: int) -> Counter:
         cves = [
             dict(r)
             for r in con.execute(
-                "SELECT sc.cve, sc.cvss, ci.kev, ci.epss, ci.exploitdb, ci.metasploit "
-                "FROM service_cves sc LEFT JOIN cve_intel ci ON ci.cve = sc.cve WHERE sc.service_id=?",
+                "SELECT sc.cve, COALESCE(n.cvss, sc.cvss) AS cvss, ci.kev, ci.epss, ci.exploitdb, ci.metasploit "
+                "FROM service_cves sc LEFT JOIN cve_intel ci ON ci.cve = sc.cve "
+                "LEFT JOIN cve_nvd n ON n.cve = sc.cve WHERE sc.service_id=?",
                 (s["id"],),
             )
         ]
