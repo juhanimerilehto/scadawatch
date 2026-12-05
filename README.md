@@ -155,3 +155,7 @@ pytest -q          # offline: fake Shodan, NVD, PoC index and RDAP
 
 CI runs on Windows and Linux with Python 3.10, 3.12 and 3.13. Changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The licence covers this code only; each data source keeps its own terms (Shodan, NVD, FIRST EPSS, MITRE, Exploit-DB, Metasploit, nomi-sec).
