@@ -16,6 +16,8 @@ Modbus + S7 profiles, which is the pattern of honeypot templates and research se
 - Map: "likely decoy" and provider badges, a notice on each host page, a "likely decoys" summary
   card, and a filter that by default hides likely decoys. CSV columns `hosting` and `likely_decoy`;
   decoy count in the run summary.
+- Packaging and project metadata for a public release: PyPI fields (authors, URLs, keywords,
+  classifiers, SPDX licence), `SECURITY.md` and `CONTRIBUTING.md`.
 
 ## 0.3.1 (2026-12-06)
 
