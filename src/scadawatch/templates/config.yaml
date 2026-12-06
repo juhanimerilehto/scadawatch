@@ -13,7 +13,7 @@ shodan:
 # the port queries work on any paid plan. Protocol is classified from the
 # banner afterwards, so a port query that hits a web server is filtered out.
 queries:
-  - { name: ics-tag,    query: "tag:ics" }
+  # - { name: ics-tag,  query: "tag:ics" }   # 'tag' filter needs a Corporate API plan or higher
   - { name: modbus,     query: "port:502" }
   - { name: s7,         query: "port:102" }
   - { name: dnp3,       query: "port:20000" }

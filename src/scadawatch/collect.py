@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from .config import Config
 from .db import now
+from .identity import identify, is_it_service
 
 log = logging.getLogger(__name__)
 
@@ -79,8 +80,9 @@ def normalise(banner: dict, cfg: Config) -> dict | None:
     port = int(banner.get("port", 0))
     module = (banner.get("_shodan") or {}).get("module")
     proto, confidence = cfg.rules.classify(module, port)
-    if proto is None:
+    if proto is None or is_it_service(banner):
         return None
+    ident = identify(banner, proto.name, cfg.rules)
     loc = banner.get("location") or {}
     cves = _cves(banner)
     rec = {
@@ -90,8 +92,14 @@ def normalise(banner: dict, cfg: Config) -> dict | None:
         "protocol": proto.name,
         "confidence": confidence,
         "unauthenticated": int(proto.unauthenticated),
-        "product": banner.get("product"),
-        "version": banner.get("version"),
+        "product": banner.get("product") or (ident.product if ident.model else ident.name or ident.product) or None,
+        "version": banner.get("version") or ident.firmware or ident.raw_firmware or None,
+        "device_vendor": ident.vendor or None,
+        "device_model": ident.model or None,
+        "device_order": ident.order or None,
+        "firmware": ident.firmware or None,
+        "identity": ident.name or None,
+        "simulator": int(ident.simulator),
         "org": banner.get("org"),
         "isp": banner.get("isp"),
         "asn": banner.get("asn"),
@@ -102,7 +110,8 @@ def normalise(banner: dict, cfg: Config) -> dict | None:
         "cves": cves,
     }
     fp_src = json.dumps(
-        [rec["protocol"], rec["product"], rec["version"], sorted(cves)], sort_keys=True
+        [rec["protocol"], rec["product"], rec["version"], rec["device_order"], rec["firmware"], sorted(cves)],
+        sort_keys=True,
     )
     rec["fingerprint"] = hashlib.sha256(fp_src.encode()).hexdigest()[:16]
     return rec
@@ -117,7 +126,8 @@ def upsert(con: sqlite3.Connection, rec: dict, run_id: int) -> str:
     ).fetchone()
     cols = (
         "protocol", "confidence", "unauthenticated", "product", "version", "org", "isp",
-        "asn", "hostnames", "country", "city", "shodan_ts", "fingerprint",
+        "asn", "hostnames", "country", "city", "shodan_ts", "fingerprint", "device_vendor", "device_model",
+        "device_order", "firmware", "identity", "simulator",
     )
     if row is None:
         status = "new"
@@ -137,7 +147,7 @@ def upsert(con: sqlite3.Connection, rec: dict, run_id: int) -> str:
         )
         con.execute("DELETE FROM service_cves WHERE service_id=?", (sid,))
     con.executemany(
-        "INSERT INTO service_cves (service_id, cve, cvss) VALUES (?, ?, ?)",
+        "INSERT INTO service_cves (service_id, cve, cvss, source, match) VALUES (?, ?, ?, 'shodan', 'shodan')",
         [(sid, cve, cvss) for cve, cvss in rec["cves"].items()],
     )
     return status
@@ -176,39 +186,59 @@ def collect(cfg: Config, con: sqlite3.Connection, client, force: bool = False) -
     seen: set[tuple] = set()
     banners = 0
     honeypots = 0
+    non_ics = 0
+    failed: list[str] = []
     drop_honeypots = bool(cfg.section("filters").get("drop_honeypots", True))
     counts = {"new": 0, "changed": 0, "unchanged": 0}
     for e in ests:
         if e.fetch == 0:
             continue
         raw_path = cfg.raw_dir / f"run{run_id:05d}_{e.name}.jsonl.gz"
-        with gzip.open(raw_path, "wt", encoding="utf-8") as raw:
-            for i, banner in enumerate(client.search_cursor(e.query, minify=False)):
-                if i >= e.fetch:
-                    break
-                raw.write(json.dumps(banner, default=str) + "\n")
-                banners += 1
-                if drop_honeypots and is_honeypot(banner):
-                    honeypots += 1
-                    continue
-                rec = normalise(banner, cfg)
-                if rec is None:
-                    continue
-                key = (rec["ip"], rec["port"], rec["transport"])
-                if key in seen:  # same service returned by two queries
-                    continue
-                seen.add(key)
-                counts[upsert(con, rec, run_id)] += 1
+        got = 0
+        try:
+            with gzip.open(raw_path, "wt", encoding="utf-8") as raw:
+                for i, banner in enumerate(client.search_cursor(e.query, minify=False)):
+                    if i >= e.fetch:
+                        break
+                    raw.write(json.dumps(banner, default=str) + "\n")
+                    banners += 1
+                    got += 1
+                    if drop_honeypots and is_honeypot(banner):
+                        honeypots += 1
+                        continue
+                    rec = normalise(banner, cfg)
+                    if rec is None:
+                        if is_it_service(banner):
+                            non_ics += 1
+                        continue
+                    key = (rec["ip"], rec["port"], rec["transport"])
+                    if key in seen:  # same service returned by two queries
+                        continue
+                    seen.add(key)
+                    counts[upsert(con, rec, run_id)] += 1
+        except Exception as exc:  # one query failing (plan limits, network) must not sink the run
+            con.commit()
+            failed.append(e.name)
+            log.error("%-12s failed after %d results: %s", e.name, got, exc)
+            if got == 0:
+                raw_path.unlink(missing_ok=True)
+            continue
         con.commit()
         log.info("%-12s stored %s", e.name, raw_path.name)
 
+    attempted = [e for e in ests if e.fetch > 0]
+    if attempted and len(failed) == len(attempted) and banners == 0:
+        raise RuntimeError(f"Every query failed ({', '.join(failed)}); run #{run_id} left unfinished.")
     con.execute(
-        "UPDATE runs SET finished=?, banners=?, services=?, honeypots=? WHERE id=?",
-        (now(), banners, len(seen), honeypots, run_id),
+        "UPDATE runs SET finished=?, banners=?, services=?, honeypots=?, non_ics=? WHERE id=?",
+        (now(), banners, len(seen), honeypots, non_ics, run_id),
     )
     con.commit()
     log.info(
-        "Run %d: %d banners, %d honeypots dropped, %d ICS services (new %d, changed %d, unchanged %d)",
-        run_id, banners, honeypots, len(seen), counts["new"], counts["changed"], counts["unchanged"],
+        "Run %d: %d banners, %d honeypots and %d IT services on ICS ports dropped, %d ICS services "
+        "(new %d, changed %d, unchanged %d)",
+        run_id, banners, honeypots, non_ics, len(seen), counts["new"], counts["changed"], counts["unchanged"],
     )
+    if failed:
+        log.warning("Queries that failed this run: %s", ", ".join(failed))
     return run_id

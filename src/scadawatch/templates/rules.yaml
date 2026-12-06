@@ -18,6 +18,12 @@ protocols:
     unauthenticated: true
     port_fallback: false
     notes: S7comm has no authentication by default. Clients can read and write memory, change CPU run state and transfer program blocks unless protection levels are set.
+  - name: IEC 61850 MMS
+    modules: [iec-61850, iec61850, mms]
+    ports: [102]
+    unauthenticated: true
+    port_fallback: false
+    notes: MMS (substation automation) typically runs without authentication. Clients can browse the data model, read measurements and, where controls are exposed, operate switchgear.
   - name: DNP3
     modules: [dnp3]
     ports: [20000]
@@ -108,6 +114,74 @@ protocols:
     unauthenticated: true
     port_fallback: true
     notes: Protected only by a numeric password that is often left at the default. Operands can be read and written and projects downloaded.
+
+# Device identities: which NVD product CPEs to check for a device named in its banner. Siemens S7
+# banners give an order number (6ES7 ...) and firmware; Modbus banners give "Device Identification"
+# (vendor, model, revision). Fields: protocol, vendor (prefix), model / order (regex; named groups
+# become template variables, lower-cased). For Siemens, {cpu_slug} (e.g. cpu_315-2_pn\/dp from
+# "CPU 315-2 PN/DP") and {s7_suffix} (c or fc) are also available. Firmware versions are compared
+# with NVD's vulnerable ranges unless compare_versions is false.
+identities:
+  - name: Siemens SIMATIC S7-1200
+    protocol: Siemens S7
+    order: '^6ES7 21(?P<n>[1-7])-1'
+    cpes:
+      - cpe:2.3:o:siemens:simatic_s7-1200_cpu_firmware
+      - cpe:2.3:o:siemens:simatic_s7-1200_cpu_121{n}{s7_suffix}_firmware
+  - name: Siemens SIMATIC S7-300
+    protocol: Siemens S7
+    order: '^6ES7 31'
+    cpes:
+      - cpe:2.3:o:siemens:simatic_s7-300_cpu_firmware
+      - cpe:2.3:o:siemens:simatic_s7-300_firmware
+      - cpe:2.3:o:siemens:simatic_s7-300_{cpu_slug}_firmware
+  - name: Siemens SIMATIC S7-400
+    protocol: Siemens S7
+    order: '^6ES7 41'
+    cpes:
+      - cpe:2.3:o:siemens:simatic_s7-400_cpu_firmware
+      - cpe:2.3:o:siemens:simatic_s7-400_firmware
+      - cpe:2.3:o:siemens:simatic_s7-400_{cpu_slug}_firmware
+  - name: Siemens SIMATIC S7-1500
+    protocol: Siemens S7
+    order: '^6ES7 51'
+    cpes:
+      - cpe:2.3:o:siemens:simatic_s7-1500_cpu_firmware
+      - cpe:2.3:o:siemens:simatic_s7-1500_firmware
+      - cpe:2.3:o:siemens:simatic_s7-1500_{cpu_slug}_firmware
+  - name: Schneider Electric Modicon M340 CPU
+    vendor: Schneider Electric
+    model: '^BMX ?P34 ?(?P<n>\d{4,5})'
+    cpes:
+      - cpe:2.3:o:schneider-electric:modicon_m340_firmware
+      - cpe:2.3:o:schneider-electric:modicon_m340_bmxp34{n}_firmware
+      - cpe:2.3:o:schneider-electric:modicon_m340_bmx_p34-{n}_firmware
+  - name: Schneider Electric Modicon M340 communication module
+    vendor: Schneider Electric
+    model: '^BMX ?NO(?P<t>[ECR]) ?(?P<n>\d{4})(?P<h>H?)'
+    cpes:
+      - cpe:2.3:o:schneider-electric:modicon_m340_bmx_no{t}_{n}{h}_firmware
+      - cpe:2.3:o:schneider-electric:modicon_m340_bmxno{t}{n}{h}_firmware
+      - cpe:2.3:o:schneider-electric:bmx_no{t}_{n}{h}_firmware
+  - name: Phoenix Contact CHARX SEC-3xxx charge controller
+    vendor: Phoenix Contact
+    model: 'EV-SEC'
+    note: Model variant not identified; matched against all CHARX SEC-3xxx firmware.
+    cpes:
+      - cpe:2.3:o:phoenixcontact:charx_sec-3000_firmware
+      - cpe:2.3:o:phoenixcontact:charx_sec-3050_firmware
+      - cpe:2.3:o:phoenixcontact:charx_sec-3100_firmware
+      - cpe:2.3:o:phoenixcontact:charx_sec-3150_firmware
+  - name: Danfoss AK-SM 800A system manager
+    vendor: Danfoss
+    model: '^AK-SM ?8\d\dA?'
+    compare_versions: false
+    note: Banner firmware numbering (e.g. G08.053) differs from NVD's, so versions are not compared.
+    cpes:
+      - cpe:2.3:o:danfoss:ak-sm_800a_firmware
+
+# Software Modbus/ICS servers and honeypot frameworks. Matching services are labelled in the map.
+simulators: ['pymodbus', 'conpot', 'modbuspal', 'gaspot', 'diagslave']
 
 # Priorities, most severe first. The first rule that matches wins.
 priority:

@@ -56,11 +56,19 @@ def score_run(con: sqlite3.Connection, rules: Rules, run_id: int) -> Counter:
             for r in con.execute(
                 "SELECT sc.cve, COALESCE(n.cvss, sc.cvss) AS cvss, ci.kev, ci.epss, ci.exploitdb, ci.metasploit "
                 "FROM service_cves sc LEFT JOIN cve_intel ci ON ci.cve = sc.cve "
-                "LEFT JOIN cve_nvd n ON n.cve = sc.cve WHERE sc.service_id=?",
+                "LEFT JOIN cve_nvd n ON n.cve = sc.cve "
+                "WHERE sc.service_id=? AND COALESCE(sc.match, 'shodan') != 'product_only'",
                 (s["id"],),
             )
         ]
         prio, reasons = evaluate(s, cves, rules)
+        possible_kev = [
+            r[0] for r in con.execute(
+                "SELECT sc.cve FROM service_cves sc JOIN cve_intel ci ON ci.cve = sc.cve "
+                "WHERE sc.service_id=? AND sc.match='product_only' AND ci.kev=1 ORDER BY sc.cve", (s["id"],))
+        ]
+        if possible_kev:  # shown to the analyst; not scored because the firmware could not be compared
+            reasons.append(f"possible CISA KEV, version not compared: {', '.join(possible_kev[:5])}")
         status = s["status"]
         old = s["priority"]
         if status == "unchanged" and old and ORDER[prio] < ORDER.get(old, 9):

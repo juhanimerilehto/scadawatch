@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.3.0 (2026-12-06)
+
+Shodan rarely assigns CVEs to ICS banners, so the first real run (Finland, Modbus and S7) found
+none, although the banners named their devices and firmware. scadawatch now reads those
+identities and matches them against NVD itself.
+
+### Added
+- **Device identity from banners:** Siemens S7 order number, CPU model and firmware; Modbus
+  "Device Identification" vendor, model and revision. Shown per service in the map and the CSV.
+- **CVE matching by firmware version:** `identities` rules in `rules.yaml` map a device to NVD product
+  CPEs. scadawatch fetches each product's CVEs once (cached), compares the firmware with NVD's
+  vulnerable ranges, and labels every link: *firmware in vulnerable range*, *all versions affected*,
+  or *possible: version unknown* (shown but not scored). Rules ship for SIMATIC S7-300/400/1200/1500,
+  Modicon M340 CPUs and communication modules, Phoenix Contact CHARX SEC and Danfoss AK-SM 800A.
+- "Possible CISA KEV" reasons for KEV CVEs whose version could not be compared.
+- **IEC 61850 MMS** protocol (substation automation, port 102).
+- **IT-service guard:** SSH, HTTP, FTP, mail and similar services on ICS ports are dropped even when
+  Shodan's scan module says otherwise, and counted in the run summary.
+- **Simulator detection** (Pymodbus, Conpot, ModbusPal, GasPot, diagslave), labelled in the map.
+- `--query NAME` (repeatable) for `estimate`, `collect` and `run`.
+- `init --rules` refreshes rules.yaml to the latest template and keeps a `.bak`. An older rules.yaml
+  without the new sections uses the built-in defaults.
+
+### Changed
+- A query that fails (for example a filter your Shodan plan doesn't allow) no longer stops the run;
+  it is logged and the other queries continue.
+- `tag:ics` is commented out in the default config: searching with it needs a Corporate API plan.
+
 ## 0.2.0 (2026-12-05)
 
 The focus is now on finding and presenting gaps. Contacting owners and mitigation belong to
