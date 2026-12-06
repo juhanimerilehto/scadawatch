@@ -58,6 +58,9 @@ def _cve_record(con: sqlite3.Connection, row: sqlite3.Row, catalog: Catalog) -> 
     ex = _exploits(con, row["cve"])
     return {
         "cve": row["cve"],
+        "source": row["source"] or "shodan",
+        "match": row["match"] or "shodan",
+        "matched_cpe": row["cpe"],
         "url": f"https://nvd.nist.gov/vuln/detail/{row['cve']}",
         "cvss": row["cvss"],
         "cvss_version": row["cvss_version"],
@@ -112,17 +115,23 @@ def build(cfg: Config, con: sqlite3.Connection, run_id: int, catalog: Catalog | 
         h["first_seen"] = min(h["first_seen"], s["first_seen"])
         h["last_seen"] = max(h["last_seen"], s["last_seen"])
         cve_rows = con.execute(
-            "SELECT sc.cve, COALESCE(n.cvss, sc.cvss) AS cvss, n.cvss_version, n.severity, n.vector, n.cwes, "
+            "SELECT sc.cve, sc.source, sc.match, sc.cpe, COALESCE(n.cvss, sc.cvss) AS cvss, n.cvss_version, "
+            "n.severity, n.vector, n.cwes, "
             "n.description, n.advisories, n.published, ci.kev, ci.kev_date_added, ci.kev_ransomware, ci.kev_name, "
             "ci.epss, ci.epss_percentile FROM service_cves sc LEFT JOIN cve_nvd n ON n.cve = sc.cve "
             "LEFT JOIN cve_intel ci ON ci.cve = sc.cve WHERE sc.service_id = ? "
-            "ORDER BY ci.kev DESC, COALESCE(n.cvss, sc.cvss) DESC, ci.epss DESC", (s["id"],)
+            "ORDER BY (sc.match = 'product_only'), ci.kev DESC, COALESCE(n.cvss, sc.cvss) DESC, ci.epss DESC",
+            (s["id"],)
         ).fetchall()
         proto = cfg.rules.protocol(s["protocol"])
         h["services"].append({
             "port": s["port"], "transport": s["transport"], "protocol": s["protocol"],
             "confidence": s["confidence"], "unauthenticated": bool(s["unauthenticated"]),
             "protocol_notes": proto.notes if proto else "", "product": s["product"], "version": s["version"],
+            "device": {
+                "vendor": s["device_vendor"], "model": s["device_model"], "order_number": s["device_order"],
+                "firmware": s["firmware"], "identity": s["identity"], "simulator": bool(s["simulator"]),
+            },
             "priority": s["priority"], "reasons": s["reasons"], "status": s["status"],
             "shodan_seen": s["shodan_ts"], "first_seen": s["first_seen"],
             "cves": [_cve_record(con, r, catalog) for r in cve_rows],
@@ -131,7 +140,8 @@ def build(cfg: Config, con: sqlite3.Connection, run_id: int, catalog: Catalog | 
     out = []
     for h in hosts.values():
         cves = [c for s in h["services"] for c in s["cves"]]
-        uniq = {c["cve"]: c for c in cves}
+        possible = {c["cve"] for c in cves if c["match"] == "product_only"}
+        uniq = {c["cve"]: c for c in cves if c["match"] != "product_only"}
         h["priority"] = min((s["priority"] or "P3" for s in h["services"]), key=lambda p: PRIORITY_ORDER.get(p, 9))
         cvss = [c["cvss"] for c in uniq.values() if c["cvss"] is not None]
         epss = [c["epss"] for c in uniq.values() if c["epss"] is not None]
@@ -140,6 +150,7 @@ def build(cfg: Config, con: sqlite3.Connection, run_id: int, catalog: Catalog | 
             "protocols": sorted({s["protocol"] for s in h["services"]}),
             "unauthenticated_services": sum(1 for s in h["services"] if s["unauthenticated"]),
             "cves": len(uniq),
+            "possible_cves": len(possible - set(uniq)),
             "kev": sum(1 for c in uniq.values() if c["kev"]),
             "ransomware": sum(1 for c in uniq.values() if c["kev"] and c["kev"]["ransomware"]),
             "exploits": sum(c["exploit_count"] for c in uniq.values()),
@@ -151,7 +162,8 @@ def build(cfg: Config, con: sqlite3.Connection, run_id: int, catalog: Catalog | 
         h["threats"] = map_threats(cfg.rules, [
             {"protocol": s["protocol"], "port": s["port"], "unauthenticated": s["unauthenticated"],
              "cves": [{"cve": c["cve"], "vector": c["vector"], "cwes": [w["id"] for w in c["cwes"]],
-                       "kev": bool(c["kev"]), "exploit_count": c["exploit_count"]} for c in s["cves"]]}
+                       "kev": bool(c["kev"]), "exploit_count": c["exploit_count"]}
+                      for c in s["cves"] if c["match"] != "product_only"]}
             for s in h["services"]
         ])
         patterns: dict[str, dict] = {}
@@ -199,7 +211,8 @@ h3{font-size:15px;margin:0}.muted{color:var(--muted)}.mono{font-family:ui-monosp
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;color:#fff}
 .P1{background:var(--p1)}.P2{background:var(--p2)}.P3{background:var(--p3)}
 .chip{display:inline-block;background:var(--chip);border-radius:6px;padding:1px 7px;margin:2px 4px 2px 0;font-size:12px}
-.kev{color:var(--kev);font-weight:700}table{width:100%;border-collapse:collapse;background:var(--card);
+.kev{color:var(--kev);font-weight:700}.match-version,.match-all_versions{outline:1px solid var(--p2)}
+.match-product_only{opacity:.75;font-style:italic}table{width:100%;border-collapse:collapse;background:var(--card);
 border:1px solid var(--line);border-radius:10px;overflow:hidden}th,td{text-align:left;padding:7px 10px;
 border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;color:var(--muted);font-weight:600;
 background:var(--chip)}tr:last-child td{border-bottom:0}.svc{background:var(--card);border:1px solid var(--line);
@@ -264,9 +277,19 @@ def _exploit_tables(ex: dict) -> str:
     return "".join(parts)
 
 
+MATCH_LABEL = {
+    "shodan": ("Shodan match", "Listed by Shodan for this service."),
+    "version": ("firmware in vulnerable range", "Inferred from the banner: the reported firmware is inside NVD's vulnerable version range."),
+    "all_versions": ("all versions affected", "Inferred from the banner: NVD marks every version of this product vulnerable."),
+    "product_only": ("possible: version unknown", "Inferred from the banner: the product matches, but the firmware could not be compared. Not counted in the priority."),
+}
+
+
 def _cve_html(c: dict) -> str:
     sev = f"CVSS {c['cvss']:.1f}" if c["cvss"] is not None else "CVSS n/a"
-    badges = [f"<span class=chip>{e(sev)}{' v' + e(c['cvss_version']) if c['cvss_version'] else ''}</span>"]
+    label, tip = MATCH_LABEL.get(c.get("match") or "shodan", MATCH_LABEL["shodan"])
+    badges = [f"<span class='chip match-{e(c.get('match'))}' title='{e(tip)}'>{e(label)}</span>",
+              f"<span class=chip>{e(sev)}{' v' + e(c['cvss_version']) if c['cvss_version'] else ''}</span>"]
     if c["kev"]:
         badges.insert(0, "<span class='chip kev'>CISA KEV</span>")
         if c["kev"]["ransomware"]:
@@ -282,15 +305,18 @@ def _cve_html(c: dict) -> str:
     kev = (f"<tr><td>CISA KEV</td><td class=kev>Added {e(c['kev']['date_added'])}: {e(c['kev']['name'])}"
            f"{' (known ransomware use)' if c['kev']['ransomware'] else ''}</td></tr>") if c["kev"] else ""
     refs = "".join(f"<li>{link(u)}</li>" for u in c["references"])
+    matched = (f"<tr><td>Matched product</td><td class='mono small'>{e(c['matched_cpe'])}</td></tr>"
+               if c.get("matched_cpe") else "")
     pats = "".join(
         f"<span class=chip title='{e(p.get('likelihood'))} likelihood, {e(p.get('severity'))} severity'>"
         f"{link('https://capec.mitre.org/data/definitions/' + p['id'].split('-')[1] + '.html', p['id'])} "
         f"{e(p.get('name'))}</span>" for p in c["attack_patterns"])
     return (
-        f"<details class=cve{' open' if c['kev'] or c['exploit_count'] else ''}><summary><h3>"
+        f"<details class=cve{' open' if (c['kev'] or c['exploit_count']) and c.get('match') != 'product_only' else ''}><summary><h3>"
         f"{link(c['url'], c['cve'])} <span class=muted>{e(c['vector_summary'])}</span></h3>{''.join(badges)}</summary>"
         f"<div class=cve-body><p>{e(c['description']) or '<span class=muted>No NVD description cached.</span>'}</p>"
         f"<div class=grid2><table class=kv><tr><td>Weakness</td><td>{cwes}</td></tr>{kev}"
+        f"{matched}"
         f"<tr><td>Published</td><td>{e(c['published'])}</td></tr>"
         f"<tr><td>Vector</td><td class='mono small'>{e(c['vector'])}</td></tr></table>"
         f"<table class=kv>{vec or '<tr><td>Vector</td><td>n/a</td></tr>'}</table></div>"
@@ -300,13 +326,24 @@ def _cve_html(c: dict) -> str:
     )
 
 
+def _device_html(d: dict) -> str:
+    if not any((d.get("vendor"), d.get("model"), d.get("order_number"), d.get("firmware"))):
+        return ""
+    parts = [("Device", " ".join(x for x in (d.get("vendor"), d.get("model")) if x)),
+             ("Order number", d.get("order_number")), ("Firmware", d.get("firmware")),
+             ("Identified as", d.get("identity") or "no identity rule; CVEs not inferred")]
+    chips = "".join(f"<span class=chip>{e(k)}: <b>{e(v)}</b></span>" for k, v in parts if v)
+    sim = "<span class='chip kev'>software server or simulator</span>" if d.get("simulator") else ""
+    return f"<p class=small>{chips}{sim}</p>"
+
+
 def host_html(h: dict, meta: dict) -> str:
     s = h["summary"]
     owner = h["owner"] or {}
     cards = "".join(
         f"<div class=card><b>{e(v)}</b><span>{e(k)}</span></div>" for k, v in (
             ("exposed services", s["services"]), ("without authentication", s["unauthenticated_services"]),
-            ("CVEs", s["cves"]), ("CISA KEV", s["kev"]), ("known exploits", s["exploits"]),
+            ("CVEs", s["cves"]), ("possible CVEs", s.get("possible_cves", 0)), ("CISA KEV", s["kev"]), ("known exploits", s["exploits"]),
             ("PoC repos", s["pocs"]), ("max CVSS", f"{s['max_cvss']:.1f}" if s["max_cvss"] is not None else "n/a"),
             ("max EPSS", f"{s['max_epss']:.3f}" if s["max_epss"] is not None else "n/a"),
         ))
@@ -335,6 +372,7 @@ def host_html(h: dict, meta: dict) -> str:
             f"<div class=svc><div class=svc-head><span class='pill {e(sv['priority'])}'>{e(sv['priority'])}</span>"
             f"<h3 class=mono>{e(sv['port'])}/{e(sv['transport'])}</h3><b>{e(sv['protocol'])}</b><span>{e(what)}</span>"
             f"<span class='muted small'>{e(sv['confidence'])} confidence · {e(sv['status'])} · seen {e((sv['shodan_seen'] or '')[:10])}</span></div>"
+            f"{_device_html(sv['device'])}"
             f"{'<div class=note>' + e(sv['protocol_notes']) + '</div>' if sv['protocol_notes'] else ''}"
             f"<p class=small><b>Priority reasons:</b> {e(sv['reasons'])}</p>"
             f"{''.join(_cve_html(c) for c in sv['cves']) or '<p class=muted>No CVE matched for the reported version.</p>'}</div>"

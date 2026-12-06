@@ -134,7 +134,37 @@ CREATE INDEX IF NOT EXISTS ix_contacts_range ON contacts(ip_version, start_hex, 
 CREATE INDEX IF NOT EXISTS ix_exploits_cve ON exploits(cve);
 """
 
-MIGRATIONS = [V1, V2]
+V3 = """
+-- Device identity parsed from the banner (S7 order number and firmware, Modbus device id, ...)
+ALTER TABLE services ADD COLUMN device_vendor TEXT;
+ALTER TABLE services ADD COLUMN device_model TEXT;
+ALTER TABLE services ADD COLUMN device_order TEXT;
+ALTER TABLE services ADD COLUMN firmware TEXT;
+ALTER TABLE services ADD COLUMN identity TEXT;          -- matched identity rule, e.g. 'Siemens SIMATIC S7-1200'
+ALTER TABLE services ADD COLUMN simulator INTEGER DEFAULT 0;
+
+-- Where a CVE link came from and how strong it is
+ALTER TABLE service_cves ADD COLUMN source TEXT DEFAULT 'shodan';   -- shodan | banner
+ALTER TABLE service_cves ADD COLUMN match TEXT DEFAULT 'shodan';    -- shodan | version | all_versions | product_only
+ALTER TABLE service_cves ADD COLUMN cpe TEXT;
+
+ALTER TABLE runs ADD COLUMN non_ics INTEGER DEFAULT 0;
+
+-- CVEs per product CPE from NVD, with the version criteria that apply to that product
+CREATE TABLE IF NOT EXISTS cpe_cves (
+  product TEXT NOT NULL,        -- e.g. cpe:2.3:o:siemens:simatic_s7-1200_cpu_firmware
+  cve TEXT NOT NULL,
+  criteria TEXT NOT NULL,       -- JSON list of {version, start_incl, start_excl, end_incl, end_excl}
+  PRIMARY KEY (product, cve)
+);
+CREATE TABLE IF NOT EXISTS cpe_fetch (
+  product TEXT PRIMARY KEY,
+  total INTEGER NOT NULL,
+  fetched TEXT NOT NULL
+);
+"""
+
+MIGRATIONS = [V1, V2, V3]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

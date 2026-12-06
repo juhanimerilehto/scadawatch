@@ -8,7 +8,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-from . import __version__, audit, contacts, db, feeds, nvd, pocs, purge, report, score, vmap
+from . import __version__, audit, contacts, cpematch, db, feeds, nvd, pocs, purge, report, score, vmap
 from . import collect as collect_mod
 from .config import ConfigError, load_config
 
@@ -22,7 +22,13 @@ def cmd_init(args) -> int:
     dest.mkdir(parents=True, exist_ok=True)
     for name in TEMPLATES:
         target = dest / name
-        if target.exists() and not args.force:
+        if args.rules and name != "rules.yaml":
+            continue
+        if args.rules and target.exists():
+            backup = target.with_suffix(".yaml.bak")
+            shutil.copyfile(target, backup)
+            log.info("backed up %s -> %s", target.name, backup.name)
+        elif target.exists() and not args.force:
             log.info("exists, kept: %s", target)
             continue
         with resources.as_file(resources.files("scadawatch") / "templates" / name) as src:
@@ -70,6 +76,8 @@ def cmd_collect(args, cfg) -> int:
 
 
 def _score(cfg, con, run_id, use_nvd: bool = True, use_pocs: bool = True) -> None:
+    if use_nvd:
+        cpematch.match_run(cfg, con, run_id)
     wanted = {r["cve"] for r in con.execute("SELECT DISTINCT cve FROM service_cves")}
     n = feeds.enrich(con, feeds.load(cfg, wanted))
     log.info("Feed intelligence (KEV, EPSS, Exploit-DB, Metasploit) for %d distinct CVEs", n)
@@ -169,9 +177,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("init", help="write config.yaml and rules.yaml templates")
     s.add_argument("dir", nargs="?", default=".")
     s.add_argument("--force", action="store_true", help="overwrite existing files")
+    s.add_argument("--rules", action="store_true", help="refresh only rules.yaml to the latest template (keeps a .bak)")
 
     s = sub.add_parser("estimate", help="count results and query credits (free; fetches nothing)")
     s.add_argument("--scope", help="override shodan.scope, e.g. 'asn:AS1759' or 'country:SE'")
+    s.add_argument("--query", action="append", metavar="NAME", help="only these queries from config (repeatable)")
 
     s = sub.add_parser("feeds", help="download KEV, EPSS, Exploit-DB, Metasploit, CWE and CAPEC if stale")
     s.add_argument("--force", action="store_true")
@@ -179,6 +189,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("collect", help="run the Shodan queries and store services")
     s.add_argument("--force", action="store_true", help="ignore the credit budget")
     s.add_argument("--scope", help="override shodan.scope for this run")
+    s.add_argument("--query", action="append", metavar="NAME", help="only these queries from config (repeatable)")
 
     s = sub.add_parser("score", help="enrich CVEs (feeds, NVD, GitHub PoC index) and assign priorities")
     s.add_argument("--run", type=int, help="run id (default: latest)")
@@ -207,6 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true", help="ignore the credit budget")
     s.add_argument("--all", action="store_true", help="report unchanged services too")
     s.add_argument("--scope", help="override shodan.scope for this run")
+    s.add_argument("--query", action="append", metavar="NAME", help="only these queries from config (repeatable)")
     s.add_argument("--no-nvd", action="store_true", help="skip NVD lookups")
     s.add_argument("--no-poc", action="store_true", help="skip GitHub PoC index lookups")
     s.add_argument("--no-contacts", action="store_true", help="skip RDAP owner lookups")
@@ -235,8 +247,14 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(args.config)
         if getattr(args, "scope", None):
             cfg.shodan["scope"] = args.scope.strip()
+        if getattr(args, "query", None):
+            names = {q["name"] for q in cfg.queries}
+            unknown = [n for n in args.query if n not in names]
+            if unknown:
+                raise ConfigError(f"Unknown query name(s): {', '.join(unknown)}. Defined: {', '.join(sorted(names))}")
+            cfg.queries = [q for q in cfg.queries if q["name"] in args.query]
         return HANDLERS[args.cmd](args, cfg)
-    except (ConfigError, collect_mod.BudgetError) as exc:
+    except (ConfigError, collect_mod.BudgetError, RuntimeError) as exc:
         log.error("%s", exc)
         return 2
     except KeyboardInterrupt:

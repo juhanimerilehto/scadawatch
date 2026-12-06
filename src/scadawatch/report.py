@@ -11,6 +11,7 @@ log = logging.getLogger(__name__)
 
 COLUMNS = [
     "priority", "status", "ip", "port", "transport", "protocol", "confidence", "product", "version",
+    "device_order", "firmware", "identity", "simulator", "possible_cves",
     "org", "isp", "asn", "country", "city", "hostnames", "cve_count", "kev_cves", "max_epss",
     "max_cvss", "public_exploit_cves", "exploit_count", "poc_repos", "top_cves", "cwes", "vendor_advisories",
     "network_owner", "abuse_contact", "reasons", "first_seen", "last_seen",
@@ -29,12 +30,14 @@ def rows_for_run(con: sqlite3.Connection, run_id: int, only_actionable: bool = T
     out = []
     for s in services:
         cves = con.execute(
-            "SELECT sc.cve, COALESCE(n.cvss, sc.cvss) AS cvss, n.cwes, n.advisories, ci.kev, ci.epss, "
+            "SELECT sc.cve, sc.match, COALESCE(n.cvss, sc.cvss) AS cvss, n.cwes, n.advisories, ci.kev, ci.epss, "
             "ci.exploitdb, ci.metasploit, (SELECT total FROM poc_fetch p WHERE p.cve = sc.cve) AS pocs "
             "FROM service_cves sc LEFT JOIN cve_intel ci ON ci.cve = sc.cve "
             "LEFT JOIN cve_nvd n ON n.cve = sc.cve WHERE sc.service_id=? "
             "ORDER BY ci.kev DESC, ci.epss DESC, COALESCE(n.cvss, sc.cvss) DESC", (s["id"],)
         ).fetchall()
+        possible = [c["cve"] for c in cves if c["match"] == "product_only"]
+        cves = [c for c in cves if c["match"] != "product_only"]
         epss = [c["epss"] for c in cves if c["epss"] is not None]
         cvss = [c["cvss"] for c in cves if c["cvss"] is not None]
         out.append({
@@ -44,6 +47,11 @@ def rows_for_run(con: sqlite3.Connection, run_id: int, only_actionable: bool = T
                 "first_seen", "last_seen",
             )},
             "cve_count": len(cves),
+            "device_order": s["device_order"] or "",
+            "firmware": s["firmware"] or "",
+            "identity": s["identity"] or "",
+            "simulator": "yes" if s["simulator"] else "",
+            "possible_cves": " ".join(possible),
             "kev_cves": " ".join(c["cve"] for c in cves if c["kev"]),
             "max_epss": f"{max(epss):.3f}" if epss else "",
             "max_cvss": f"{max(cvss):.1f}" if cvss else "",
