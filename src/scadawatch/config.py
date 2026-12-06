@@ -41,7 +41,7 @@ DEFAULTS: dict[str, dict] = {
         "delay_seconds": 0.2,
     },
     "retention": {"services_days": 180, "raw_days": 90, "maps_days": 365},
-    "filters": {"drop_honeypots": True},
+    "filters": {"drop_honeypots": True, "demote_decoys": True},
 }
 
 
@@ -62,6 +62,7 @@ class Rules:
     threats: list[dict] = field(default_factory=list)
     identities: list[dict] = field(default_factory=list)
     simulators: list[str] = field(default_factory=list)
+    decoys: dict = field(default_factory=dict)
 
     def protocol(self, name: str) -> Protocol | None:
         return next((p for p in self.protocols if p.name == name), None)
@@ -149,7 +150,7 @@ def _packaged_rules() -> dict:
 
 def load_rules(path: Path) -> Rules:
     data = _load_yaml(path)
-    missing = [k for k in ("threats", "identities", "simulators") if k not in data]
+    missing = [k for k in ("threats", "identities", "simulators", "decoys") if k not in data]
     if missing:
         packaged = _packaged_rules()
         for k in missing:
@@ -179,6 +180,7 @@ def load_rules(path: Path) -> Rules:
         threats=data.get("threats") or [],
         identities=data.get("identities") or [],
         simulators=[str(x) for x in data.get("simulators") or []],
+        decoys=data.get("decoys") or {},
     )
 
 

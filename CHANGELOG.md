@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0 (2026-12-06)
+
+The first real map put rented servers at the top: hosts in Hetzner and UpCloud with identical
+Modbus + S7 profiles, which is the pattern of honeypot templates and research sensors, not plants.
+
+### Added
+- **Decoy assessment** (`decoys.py`, `rules.yaml` `decoys`), with three signals for a likely decoy:
+  an identical S7 banner, serial number included, on several hosts; a software server or honeypot
+  framework; or a protocol combination typical of honeypot templates (e.g. Modbus + S7) on one
+  data-centre server. Likely decoys are scored P3 and the reason gives the priority they would
+  otherwise have (`filters.demote_decoys: false` keeps the priority and only labels them).
+- **Hosting labels** from Shodan's `cloud` field, or a list of hosting ASNs in `rules.yaml`. Hosting
+  alone is only a label: a single device in a data centre can be a real remote-access gateway.
+- Map: "likely decoy" and provider badges, a notice on each host page, a "likely decoys" summary
+  card, and a filter that by default hides likely decoys. CSV columns `hosting` and `likely_decoy`;
+  decoy count in the run summary.
+
 ## 0.3.1 (2026-12-06)
 
 ### Fixed

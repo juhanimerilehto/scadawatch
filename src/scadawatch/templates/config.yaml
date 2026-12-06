@@ -44,6 +44,7 @@ rules: rules.yaml
 
 filters:
   drop_honeypots: true       # skip banners Shodan tags as honeypots
+  demote_decoys: true        # score likely honeypots / lab sensors (see rules.yaml decoys) as P3
 
 nvd:
   enabled: true

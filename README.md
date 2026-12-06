@@ -114,6 +114,22 @@ vendor prefix, a regex on the model or order number, and the NVD CPE names. NVD'
 (nvd.nist.gov/products/cpe/search) shows the names. Devices without a rule still get their
 identity shown in the map.
 
+## Honeypots, labs and sensors
+
+Many "exposed PLCs" on the internet are honeypots or research sensors, usually on rented servers.
+scadawatch checks every host for three signals:
+
+| Signal | Why it matters |
+|---|---|
+| Identical S7 banner, serial number included, on several hosts | Real devices have unique serials; honeypot templates repeat them |
+| Software server or honeypot framework (Pymodbus, Conpot, ...) | The service says what it is |
+| Honeypot-style protocol mix (e.g. Modbus + S7) on one data-centre server | Real plants rarely run in data centres, and seldom expose both |
+
+A host with any of these is a likely decoy: it's scored P3 (the reason gives the priority it would
+otherwise have) and hidden from the map's default view. A data-centre address alone only adds a
+provider label, from Shodan's `cloud` field or `decoys.hosting_asns` in `rules.yaml`, where you can
+add local providers.
+
 ## Priorities
 
 Priorities are set in `rules.yaml`, and the first rule that matches wins:
