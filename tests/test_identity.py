@@ -43,6 +43,11 @@ def test_parse_s7_1200_and_f_cpu(rules):
     assert "cpe:2.3:o:siemens:simatic_s7-1200_cpu_1214fc_firmware" in f_cpu.cpes
 
 
+def test_s7_without_identity_is_not_identified():
+    assert parse_s7("").vendor == ""
+    assert parse_s7("\x03\x00\x00\x16 binary only").vendor == ""
+
+
 def test_parse_s7_firmware_without_order_on_line():
     ident = parse_s7("Module: 6ES7 315-2EH14-0AB0  v.0.3\nBasic Firmware: v.3.2.6\nModule type: CPU 315-2 PN/DP\n")
     assert ident.firmware == "3.2.6" and ident.order == "6ES7 315-2EH14-0AB0"

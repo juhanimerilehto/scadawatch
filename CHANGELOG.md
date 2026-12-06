@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 (2026-12-06)
+
+### Fixed
+- S7 endpoints that answer without disclosing any identity were counted as identified Siemens devices.
+
 ## 0.3.0 (2026-12-06)
 
 Shodan rarely assigns CVEs to ICS banners, so the first real run (Finland, Modbus and S7) found
