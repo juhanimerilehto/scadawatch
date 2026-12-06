@@ -92,6 +92,8 @@ def parse_s7(data: str) -> Identity:
         ident.raw_firmware = m.group(0)
         ident.firmware = m.group(1)
     ident.model = kv.get("module type") or kv.get("module name") or ""
+    if not (ident.order or ident.firmware or ident.model):
+        ident.vendor = ""      # S7 answered but disclosed nothing: not an identified device
     return ident
 
 
