@@ -183,6 +183,36 @@ identities:
 # Software Modbus/ICS servers and honeypot frameworks. Matching services are labelled in the map.
 simulators: ['pymodbus', 'conpot', 'modbuspal', 'gaspot', 'diagslave']
 
+# Decoy assessment: honeypots, labs and research sensors look like exposed ICS but aren't plants.
+# A host is a likely decoy on a clone, simulator or emulator-mix signal (see decoys.py); hosting
+# alone is only a label. Likely decoys are scored P3 unless filters.demote_decoys is false.
+decoys:
+  clone_protocols: [Siemens S7]   # banners carry a per-device serial number, so identical ones are clones
+  clone_min_hosts: 2
+  emulator_mix:                   # protocol combinations on one data-centre host typical of honeypot templates
+    - [Modbus, Siemens S7]
+    - [Modbus, BACnet]
+    - [Siemens S7, IEC 61850 MMS]
+    - [Modbus, DNP3]
+  hosting_asns:                   # used when Shodan's banner has no cloud field; add local providers here
+    AS24940: Hetzner
+    AS202053: UpCloud
+    AS16276: OVHcloud
+    AS14061: DigitalOcean
+    AS16509: Amazon AWS
+    AS14618: Amazon AWS
+    AS8075: Microsoft Azure
+    AS396982: Google Cloud
+    AS63949: Akamai Linode
+    AS20473: Vultr
+    AS51167: Contabo
+    AS12876: Scaleway
+    AS31898: Oracle Cloud
+    AS60781: Leaseweb
+    AS47583: Hostinger
+    AS45102: Alibaba Cloud
+    AS132203: Tencent Cloud
+
 # Priorities, most severe first. The first rule that matches wins.
 priority:
   P1:

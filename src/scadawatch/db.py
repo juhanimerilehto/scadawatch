@@ -164,7 +164,15 @@ CREATE TABLE IF NOT EXISTS cpe_fetch (
 );
 """
 
-MIGRATIONS = [V1, V2, V3]
+V4 = """
+-- Decoy signals: is this a real installation, or a honeypot / lab / research sensor?
+ALTER TABLE services ADD COLUMN hosting TEXT;        -- data-centre provider (Shodan cloud field or hosting ASN)
+ALTER TABLE services ADD COLUMN banner_hash TEXT;    -- hash of the banner text, for clone detection
+ALTER TABLE services ADD COLUMN decoy TEXT;          -- why it is likely a decoy, or NULL
+ALTER TABLE runs ADD COLUMN decoys INTEGER DEFAULT 0;
+"""
+
+MIGRATIONS = [V1, V2, V3, V4]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

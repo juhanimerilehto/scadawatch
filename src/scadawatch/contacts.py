@@ -175,7 +175,7 @@ def resolve(cfg: Config, con: sqlite3.Connection, run_id: int, http=None, bootst
     if own_http:
         import httpx
 
-        http = httpx.Client(timeout=30, follow_redirects=True, headers={"User-Agent": "scadawatch/0.3"})
+        http = httpx.Client(timeout=30, follow_redirects=True, headers={"User-Agent": "scadawatch/0.4"})
     seen_ips: dict[str, int] = {}
     try:
         for s in services:

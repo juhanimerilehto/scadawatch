@@ -70,6 +70,18 @@ def _cves(banner: dict) -> dict[str, float | None]:
     return out
 
 
+def cloud_provider(banner: dict) -> str | None:
+    """Shodan's cloud field names data-centre providers (e.g. {'provider': 'Hetzner', ...})."""
+    cloud = banner.get("cloud")
+    return (cloud.get("provider") or None) if isinstance(cloud, dict) else None
+
+
+def banner_hash(data: str) -> str | None:
+    """Hash of the banner text with whitespace normalised; None for banners too short to compare."""
+    text = " ".join(data.split())
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:20] if len(text) >= 40 else None
+
+
 def is_honeypot(banner: dict) -> bool:
     tags = [str(t).lower() for t in banner.get("tags") or []]
     return "honeypot" in tags
@@ -100,6 +112,8 @@ def normalise(banner: dict, cfg: Config) -> dict | None:
         "firmware": ident.firmware or None,
         "identity": ident.name or None,
         "simulator": int(ident.simulator),
+        "hosting": cloud_provider(banner),
+        "banner_hash": banner_hash(banner.get("data") or ""),
         "org": banner.get("org"),
         "isp": banner.get("isp"),
         "asn": banner.get("asn"),
@@ -127,7 +141,7 @@ def upsert(con: sqlite3.Connection, rec: dict, run_id: int) -> str:
     cols = (
         "protocol", "confidence", "unauthenticated", "product", "version", "org", "isp",
         "asn", "hostnames", "country", "city", "shodan_ts", "fingerprint", "device_vendor", "device_model",
-        "device_order", "firmware", "identity", "simulator",
+        "device_order", "firmware", "identity", "simulator", "hosting", "banner_hash",
     )
     if row is None:
         status = "new"

@@ -52,7 +52,7 @@ def refresh(cfg: Config, force: bool = False) -> dict[str, Path]:
     d.mkdir(parents=True, exist_ok=True)
     max_age = float(cfg.feeds.get("max_age_hours", 24))
     paths = {}
-    with httpx.Client(follow_redirects=True, timeout=120, headers={"User-Agent": "scadawatch/0.3"}) as http:
+    with httpx.Client(follow_redirects=True, timeout=120, headers={"User-Agent": "scadawatch/0.4"}) as http:
         for name, (url_key, fname) in FILES.items():
             path = d / fname
             paths[name] = path

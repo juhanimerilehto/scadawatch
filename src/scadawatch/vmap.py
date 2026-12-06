@@ -102,6 +102,7 @@ def build(cfg: Config, con: sqlite3.Connection, run_id: int, catalog: Catalog | 
         h = hosts.setdefault(s["ip"], {
             "ip": s["ip"], "hostnames": [], "org": s["org"], "isp": s["isp"], "asn": s["asn"],
             "country": s["country"], "city": s["city"], "owner": None, "services": [],
+            "hosting": s["hosting"], "decoy": s["decoy"],
             "first_seen": s["first_seen"], "last_seen": s["last_seen"],
         })
         for hn in (s["hostnames"] or "").split(","):
@@ -212,7 +213,8 @@ h3{font-size:15px;margin:0}.muted{color:var(--muted)}.mono{font-family:ui-monosp
 .P1{background:var(--p1)}.P2{background:var(--p2)}.P3{background:var(--p3)}
 .chip{display:inline-block;background:var(--chip);border-radius:6px;padding:1px 7px;margin:2px 4px 2px 0;font-size:12px}
 .kev{color:var(--kev);font-weight:700}.match-version,.match-all_versions{outline:1px solid var(--p2)}
-.match-product_only{opacity:.75;font-style:italic}table{width:100%;border-collapse:collapse;background:var(--card);
+.match-product_only{opacity:.75;font-style:italic}
+.decoy{background:#5b4a1d;color:#fde68a}.banner{border:1px solid var(--p2);background:var(--chip);border-radius:10px;padding:10px 14px;margin:12px 0}table{width:100%;border-collapse:collapse;background:var(--card);
 border:1px solid var(--line);border-radius:10px;overflow:hidden}th,td{text-align:left;padding:7px 10px;
 border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;color:var(--muted);font-weight:600;
 background:var(--chip)}tr:last-child td{border-bottom:0}.svc{background:var(--card);border:1px solid var(--line);
@@ -377,10 +379,19 @@ def host_html(h: dict, meta: dict) -> str:
             f"<p class=small><b>Priority reasons:</b> {e(sv['reasons'])}</p>"
             f"{''.join(_cve_html(c) for c in sv['cves']) or '<p class=muted>No CVE matched for the reported version.</p>'}</div>"
         )
+    if h.get("decoy"):
+        notice = (f"<div class=banner><b>Likely honeypot, lab or research sensor.</b> {e(h['decoy'])}. "
+                  "Scored P3; the findings below describe what the emulated device claims to be.</div>")
+    elif h.get("hosting"):
+        notice = (f"<div class=banner>Data-centre address ({e(h['hosting'])}). Real plants rarely run here: this "
+                  "may be a honeypot, lab or remote-access gateway.</div>")
+    else:
+        notice = ""
     body = (
         f"<p class=small><a href='../index.html'>&larr; all hosts</a></p>"
         f"<h1><span class='pill {e(h['priority'])}'>{e(h['priority'])}</span> <span class=mono>{e(h['ip'])}</span></h1>"
         f"<p class=muted>{e(h['org'])} · {e(h['asn'])} · {e(', '.join(s['protocols']))}</p>"
+        f"{notice}"
         f"<div class=cards>{cards}</div>"
         f"<div class=grid2><div><h2>Host</h2><table class=kv>{ident}</table></div>"
         f"<div><h2>Network owner (RDAP)</h2><table class=kv>{own}</table></div></div>"
@@ -397,10 +408,13 @@ def host_html(h: dict, meta: dict) -> str:
 
 
 INDEX_JS = """
-const q=document.getElementById('q'),p=document.getElementById('p'),rows=[...document.querySelectorAll('tbody tr')];
-function f(){const t=q.value.toLowerCase(),pr=p.value;let n=0;rows.forEach(r=>{const ok=(!pr||r.dataset.p===pr)&&
-r.textContent.toLowerCase().includes(t);r.style.display=ok?'':'none';n+=ok});document.getElementById('n').textContent=n}
-q.addEventListener('input',f);p.addEventListener('change',f);
+const q=document.getElementById('q'),p=document.getElementById('p'),d=document.getElementById('d'),
+rows=[...document.querySelectorAll('tbody tr')];
+function f(){const t=q.value.toLowerCase(),pr=p.value,dv=d.value;let n=0;rows.forEach(r=>{const k=r.dataset.d;
+const ok=(!pr||r.dataset.p===pr)&&(dv==='nodecoy'?k!=='decoy':(!dv||k===dv))&&r.textContent.toLowerCase().includes(t);
+r.style.display=ok?'':'none';n+=ok});
+document.getElementById('n').textContent=n}
+q.addEventListener('input',f);p.addEventListener('change',f);d.addEventListener('change',f);f();
 """
 
 
@@ -413,15 +427,22 @@ def index_html(hosts: list[dict], meta: dict) -> str:
         "CVEs": len({c["cve"] for h in hosts for s in h["services"] for c in s["cves"]}),
         "KEV CVEs": len({c["cve"] for h in hosts for s in h["services"] for c in s["cves"] if c["kev"]}),
         "hosts with exploits": sum(1 for h in hosts if h["summary"]["exploits"]),
+        "likely decoys": sum(1 for h in hosts if h.get("decoy")),
     }
     cards = "".join(f"<div class=card><b>{e(v)}</b><span>{e(k)}</span></div>" for k, v in tot.items())
     rows = ""
     for h in hosts:
         s = h["summary"]
         max_cvss = f"{s['max_cvss']:.1f}" if s["max_cvss"] is not None else ""
+        kind = "decoy" if h.get("decoy") else ("hosted" if h.get("hosting") else "site")
+        tags = ""
+        if h.get("decoy"):
+            tags += f" <span class='chip decoy' title='{e(h['decoy'])}'>likely decoy</span>"
+        elif h.get("hosting"):
+            tags += f" <span class=chip title='Data-centre address'>{e(h['hosting'])}</span>"
         rows += (
-            f"<tr data-p='{e(h['priority'])}'><td><span class='pill {e(h['priority'])}'>{e(h['priority'])}</span></td>"
-            f"<td class=mono><a href='hosts/{e(fname(h['ip']))}.html'>{e(h['ip'])}</a></td><td>{e(h['org'])}</td>"
+            f"<tr data-p='{e(h['priority'])}' data-d='{kind}'><td><span class='pill {e(h['priority'])}'>{e(h['priority'])}</span></td>"
+            f"<td class=mono><a href='hosts/{e(fname(h['ip']))}.html'>{e(h['ip'])}</a>{tags}</td><td>{e(h['org'])}</td>"
             f"<td>{e(h['asn'])}</td><td>{e(', '.join(s['protocols']))}</td><td>{e(s['cves'])}</td>"
             f"<td class=kev>{e(s['kev'] or '')}</td><td>{e(s['exploits'] or '')}</td><td>{e(s['pocs'] or '')}</td>"
             f"<td>{e(max_cvss)}</td>"
@@ -432,7 +453,10 @@ def index_html(hosts: list[dict], meta: dict) -> str:
         f" · {e(meta['generated'])}</p><div class=cards>{cards}</div>"
         f"<div class=filters><input id=q placeholder='Filter by IP, organisation, protocol, ASN...' size=40>"
         f"<select id=p><option value=''>All priorities</option><option>P1</option><option>P2</option><option>P3</option>"
-        f"</select><span class=muted style='align-self:center'><span id=n>{len(hosts)}</span> hosts</span></div>"
+        f"</select><select id=d><option value='nodecoy'>Excluding likely decoys</option><option value=''>All hosts</option>"
+        f"<option value='site'>Not in data centres</option><option value='hosted'>Data-centre, not decoy</option>"
+        f"<option value='decoy'>Likely decoys</option></select>"
+        f"<span class=muted style='align-self:center'><span id=n>{len(hosts)}</span> hosts</span></div>"
         f"<table><thead><tr><th>Priority</th><th>Host</th><th>Organisation</th><th>ASN</th><th>Protocols</th><th>CVEs</th>"
         f"<th>KEV</th><th>Exploits</th><th>PoCs</th><th>Max CVSS</th><th>Techniques</th></tr></thead>"
         f"<tbody>{rows}</tbody></table>{_footer(meta)}"

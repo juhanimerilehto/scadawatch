@@ -47,7 +47,7 @@ def evaluate(service: sqlite3.Row | dict, cves: list[dict], rules: Rules) -> tup
     return "P3", reasons
 
 
-def score_run(con: sqlite3.Connection, rules: Rules, run_id: int) -> Counter:
+def score_run(con: sqlite3.Connection, rules: Rules, run_id: int, demote_decoys: bool = True) -> Counter:
     services = con.execute("SELECT * FROM services WHERE last_run_id=?", (run_id,)).fetchall()
     tally: Counter = Counter()
     for s in services:
@@ -69,6 +69,9 @@ def score_run(con: sqlite3.Connection, rules: Rules, run_id: int) -> Counter:
         ]
         if possible_kev:  # shown to the analyst; not scored because the firmware could not be compared
             reasons.append(f"possible CISA KEV, version not compared: {', '.join(possible_kev[:5])}")
+        if s["decoy"] and demote_decoys:
+            reasons.insert(0, f"likely honeypot or sensor ({s['decoy']}); would otherwise be {prio}")
+            prio = "P3"
         status = s["status"]
         old = s["priority"]
         if status == "unchanged" and old and ORDER[prio] < ORDER.get(old, 9):

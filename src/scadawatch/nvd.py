@@ -69,7 +69,7 @@ class NvdClient:
         self.api_key = api_key
         self.interval = 0.7 if api_key else 6.5   # stay under 50/30 s or 5/30 s
         self._last = 0.0
-        headers = {"User-Agent": "scadawatch/0.3"}
+        headers = {"User-Agent": "scadawatch/0.4"}
         if api_key:
             headers["apiKey"] = api_key
         self.http = http or httpx.Client(timeout=60, headers=headers, follow_redirects=True)

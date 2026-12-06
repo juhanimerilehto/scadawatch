@@ -24,7 +24,7 @@ class PocClient:
         self.url_template = url_template
         self.delay = delay
         self.http = http or httpx.Client(timeout=60, follow_redirects=True,
-                                         headers={"User-Agent": "scadawatch/0.3"})
+                                         headers={"User-Agent": "scadawatch/0.4"})
 
     def get(self, cve_id: str) -> list[dict]:
         """Return the index entries for a CVE ([] when there are none). Raises on network errors."""

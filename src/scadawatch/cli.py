@@ -8,7 +8,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-from . import __version__, audit, contacts, cpematch, db, feeds, nvd, pocs, purge, report, score, vmap
+from . import __version__, audit, contacts, cpematch, db, decoys, feeds, nvd, pocs, purge, report, score, vmap
 from . import collect as collect_mod
 from .config import ConfigError, load_config
 
@@ -85,7 +85,8 @@ def _score(cfg, con, run_id, use_nvd: bool = True, use_pocs: bool = True) -> Non
         nvd.enrich(cfg, con, run_id)
     if use_pocs:
         pocs.enrich(cfg, con, run_id)
-    score.score_run(con, cfg.rules, run_id)
+    decoys.assess(cfg, con, run_id)
+    score.score_run(con, cfg.rules, run_id, bool(cfg.section("filters").get("demote_decoys", True)))
 
 
 def cmd_score(args, cfg) -> int:

@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 
 COLUMNS = [
     "priority", "status", "ip", "port", "transport", "protocol", "confidence", "product", "version",
-    "device_order", "firmware", "identity", "simulator", "possible_cves",
+    "device_order", "firmware", "identity", "simulator", "hosting", "likely_decoy", "possible_cves",
     "org", "isp", "asn", "country", "city", "hostnames", "cve_count", "kev_cves", "max_epss",
     "max_cvss", "public_exploit_cves", "exploit_count", "poc_repos", "top_cves", "cwes", "vendor_advisories",
     "network_owner", "abuse_contact", "reasons", "first_seen", "last_seen",
@@ -51,6 +51,8 @@ def rows_for_run(con: sqlite3.Connection, run_id: int, only_actionable: bool = T
             "firmware": s["firmware"] or "",
             "identity": s["identity"] or "",
             "simulator": "yes" if s["simulator"] else "",
+            "hosting": s["hosting"] or "",
+            "likely_decoy": s["decoy"] or "",
             "possible_cves": " ".join(possible),
             "kev_cves": " ".join(c["cve"] for c in cves if c["kev"]),
             "max_epss": f"{max(epss):.3f}" if epss else "",
@@ -117,6 +119,7 @@ def write(con: sqlite3.Connection, run_id: int, out_dir: Path, only_actionable: 
         f"- Status: new {status['new']}, changed {status['changed']}, escalated {status['escalated']}, "
         f"unchanged {status['unchanged']}",
         f"- Not seen since the previous run (possibly fixed): {gone}",
+        f"- Likely honeypots or sensors (scored P3): {run['decoys'] or 0} hosts",
         f"- Actionable rows in `{csv_path.name}`: {len(rows)}",
         "",
         "## By protocol",
