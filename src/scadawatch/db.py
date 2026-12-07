@@ -172,7 +172,11 @@ ALTER TABLE services ADD COLUMN decoy TEXT;          -- why it is likely a decoy
 ALTER TABLE runs ADD COLUMN decoys INTEGER DEFAULT 0;
 """
 
-MIGRATIONS = [V1, V2, V3, V4]
+V5 = """
+ALTER TABLE services ADD COLUMN serial_hash TEXT;    -- hash of the device serial number (S7), for clone detection
+"""
+
+MIGRATIONS = [V1, V2, V3, V4, V5]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

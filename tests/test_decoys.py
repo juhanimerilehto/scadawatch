@@ -64,7 +64,7 @@ def test_clone_plus_mix_is_a_decoy_and_demoted(cfg):
         svc = hosts[ip]
         assert all(s["priority"] == "P3" for s in svc)
         decoy = svc[0]["decoy"]
-        assert "identical Siemens S7 banner, serial number included, on 2 hosts" in decoy
+        assert "same Siemens S7 serial number on 2 hosts" in decoy
         assert "Modbus + Siemens S7 on one data-centre server" in decoy
         modbus = next(s for s in svc if "CVE-2021-22779" in (s["reasons"] or ""))
         assert "would otherwise be P1" in modbus["reasons"]
@@ -114,3 +114,56 @@ def test_map_and_report_show_signals(cfg):
     rows = {r["ip"]: r for r in csv.DictReader(csv_path.open(encoding="utf-8-sig"))}
     assert rows["203.0.113.40"]["hosting"] == "Hetzner" and rows["203.0.113.10"]["likely_decoy"]
     assert "Likely honeypots or sensors (scored P3): 3 hosts" in md.read_text(encoding="utf-8")
+
+
+def test_hosting_by_organisation_name_and_regional_asn(cfg):
+    hosts = [
+        s7("203.0.113.80", "AS64900", "Servers.com, Inc.", serial="S C-A1"),        # name match
+        s7("203.0.113.81", "AS198610", "Beget LLC", serial="S C-A2"),               # regional ASN list
+        s7("198.51.100.82", "AS12389", "Network for PPPoE clients terminations", serial="S C-A3"),
+        s7("198.51.100.83", "AS1759", "Telia Finland Oyj", serial="S C-A4"),
+    ]
+    con, rid = full_run(cfg, FakeShodan({"tag:ics": hosts}))
+    decoys.assess(cfg, con, rid)
+    got = dict(con.execute("SELECT ip, hosting FROM services"))
+    assert got["203.0.113.80"] == "Servers.com, Inc." and got["203.0.113.81"] == "Beget"
+    assert got["198.51.100.82"] is None and got["198.51.100.83"] is None
+
+
+def test_profile_clone_with_randomised_serials(cfg):
+    """A honeypot template deployed three times with different serials is still caught."""
+    hosts = []
+    for i, (asn, org) in enumerate([("AS198610", "Beget LLC"), ("AS200019", "ALEXHOST SRL"),
+                                    ("AS64901", "Example Telecom")]):
+        ip = f"192.0.2.{90 + i}"
+        hosts += [mb(ip, asn, org), s7(ip, asn, org, serial=f"S C-RAND{i}")]
+    # a fourth host with the same models but different firmware is not part of the template
+    hosts += [mb("192.0.2.99", "AS64902", "Other Telecom", device="Schneider Electric BMX P34 2020 V3.40"),
+              s7("192.0.2.99", "AS64902", "Other Telecom", serial="S C-OTHER")]
+    con, rid = full_run(cfg, FakeShodan({"tag:ics": hosts}))
+    decoys.assess(cfg, con, rid)
+    verdict = dict(con.execute("SELECT DISTINCT ip, decoy FROM services"))
+    for i in range(3):
+        assert "identical multi-protocol device profile on 3 hosts" in verdict[f"192.0.2.{90 + i}"]
+    assert verdict["192.0.2.99"] is None
+
+
+def test_reparse_applies_new_rules_without_credits(cfg, monkeypatch):
+    from scadawatch import cli, collect
+    client = FakeShodan({"port:102": [s7("203.0.113.70", "AS64903", "Example Hosting Oy", serial="S C-R1")]})
+    monkeypatch.setattr(collect, "get_client", lambda c: client)
+    cfgfile = str(cfg.base / "config.yaml")
+    assert cli.main(["-c", cfgfile, "collect", "--query", "s7"]) == 0
+    con = cfg_db(cfg)
+    con.execute("UPDATE services SET serial_hash=NULL, device_order=NULL")   # as collected by an older version
+    con.commit()
+    searched = len(client.searched)
+    assert cli.main(["-c", cfgfile, "reparse"]) == 0
+    row = con.execute("SELECT serial_hash, device_order FROM services").fetchone()
+    assert row["serial_hash"] and row["device_order"] == "6ES7 315-2EH14-0AB0"
+    assert len(client.searched) == searched                                    # no Shodan queries
+
+
+def cfg_db(cfg):
+    from scadawatch import db
+    return db.connect(cfg.db_path)

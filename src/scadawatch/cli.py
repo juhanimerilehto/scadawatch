@@ -107,6 +107,13 @@ def cmd_contacts(args, cfg) -> int:
     return 0
 
 
+def cmd_reparse(args, cfg) -> int:
+    con = db.connect(cfg.db_path)
+    collect_mod.reparse(cfg, con, _run_id(con, args))
+    print("Now run 'scadawatch score' and 'scadawatch map' to apply the updated identities and decoy checks.")
+    return 0
+
+
 def cmd_map(args, cfg) -> int:
     con = db.connect(cfg.db_path)
     out = vmap.write(cfg, con, _run_id(con, args), only_ip=args.ip)
@@ -204,6 +211,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("contacts", help="look up network owners via RDAP (information only)")
     s.add_argument("--run", type=int)
 
+    s = sub.add_parser("reparse", help="re-read a run's stored raw banners with the current rules (no credits)")
+    s.add_argument("--run", type=int)
+
     s = sub.add_parser("map", help="write the per-host vulnerability map (HTML + JSON)")
     s.add_argument("--run", type=int)
     s.add_argument("--ip", help="only this host")
@@ -228,7 +238,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 HANDLERS = {
     "estimate": cmd_estimate, "feeds": cmd_feeds, "collect": cmd_collect, "score": cmd_score,
-    "report": cmd_report, "contacts": cmd_contacts, "map": cmd_map, "audit": cmd_audit,
+    "report": cmd_report, "contacts": cmd_contacts, "map": cmd_map, "reparse": cmd_reparse, "audit": cmd_audit,
     "purge": cmd_purge, "status": cmd_status, "run": cmd_run,
 }
 
