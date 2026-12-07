@@ -8,7 +8,7 @@ import sys
 from importlib import resources
 from pathlib import Path
 
-from . import __version__, audit, contacts, cpematch, db, decoys, feeds, nvd, pocs, purge, report, score, vmap
+from . import __version__, audit, compare, contacts, cpematch, db, decoys, feeds, nvd, pocs, purge, report, score, vmap
 from . import collect as collect_mod
 from .config import ConfigError, load_config
 
@@ -121,6 +121,13 @@ def cmd_map(args, cfg) -> int:
     return 0
 
 
+def cmd_compare(args) -> int:
+    a = compare.stats(compare.resolve_db(args.a), args.run_a)
+    b = compare.stats(compare.resolve_db(args.b), args.run_b)
+    print(compare.render(a, b, (args.name_a, args.name_b)))
+    return 0
+
+
 def cmd_audit(args, cfg) -> int:
     ok, n, msg = audit.verify(cfg.audit_path)
     print(f"{'OK' if ok else 'FAILED'}: {msg} ({cfg.audit_path})")
@@ -218,6 +225,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--run", type=int)
     s.add_argument("--ip", help="only this host")
 
+    s = sub.add_parser("compare", help="compare two scopes side by side (real installations vs likely decoys)")
+    s.add_argument("a", help="first database file or config.yaml")
+    s.add_argument("b", help="second database file or config.yaml")
+    s.add_argument("--run-a", type=int, help="run id in the first (default: latest)")
+    s.add_argument("--run-b", type=int, help="run id in the second (default: latest)")
+    s.add_argument("--name-a", default="A", help="column label, e.g. FI")
+    s.add_argument("--name-b", default="B", help="column label, e.g. RU")
+
     sub.add_parser("audit", help="verify the hash-chained audit log")
 
     s = sub.add_parser("purge", help="delete data past the retention periods")
@@ -254,6 +269,12 @@ def main(argv: list[str] | None = None) -> int:
         logging.getLogger(noisy).setLevel(logging.WARNING)
     if args.cmd == "init":
         return cmd_init(args)
+    if args.cmd == "compare":
+        try:
+            return cmd_compare(args)
+        except (ConfigError, RuntimeError) as exc:
+            log.error("%s", exc)
+            return 2
     try:
         cfg = load_config(args.config)
         if getattr(args, "scope", None):
