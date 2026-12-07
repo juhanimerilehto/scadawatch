@@ -57,6 +57,7 @@ flowchart LR
 | `report` | CSV of new, changed or escalated findings, plus a Markdown summary by network owner |
 | `map` | Writes the per-host vulnerability map (HTML and JSON); `--ip` limits it to one host |
 | `run` | All of the above in order |
+| `compare` | Two scopes side by side: real installations, with likely decoys kept apart |
 | `status`, `audit`, `purge`, `feeds`, `init` | Overview, audit-log verification, retention, feed refresh, templates (`init --rules` refreshes rules.yaml only) |
 
 ## Install (Windows, conda, PowerShell)
@@ -90,6 +91,15 @@ scadawatch run --scope "asn:AS1759"  # another scope for one run
 scadawatch run --query modbus --query s7   # only these queries from config.yaml
 scadawatch status
 ```
+
+To compare two scopes, for example two countries, keep each in its own folder and config, then:
+
+```powershell
+scadawatch compare config.yaml ru\config.yaml --name-a FI --name-b RU
+```
+
+The output counts likely real installations, shows what the decoy check removed in brackets, and
+contains no addresses.
 
 Use one database (config) per recurring scope. The change tracking and the "not seen since the
 previous run" count compare against the last run in the same database.

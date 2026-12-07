@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.2 (2026-12-07)
+
+### Added
+- `scadawatch compare A B`: two scopes side by side (database files or config.yaml paths). Every metric
+  counts likely real installations, with what the decoy check removed shown next to it in brackets.
+  It adds percentages, protocol mix and device families, and the output contains no addresses.
+  `--name-a FI --name-b RU` labels the columns.
+
 ## 0.4.1 (2026-12-07)
 
 A run for Russia showed v0.4's decoy check missing obvious honeypots: rented servers at
