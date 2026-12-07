@@ -189,6 +189,9 @@ simulators: ['pymodbus', 'conpot', 'modbuspal', 'gaspot', 'diagslave']
 decoys:
   clone_protocols: [Siemens S7]   # banners carry a per-device serial number, so identical ones are clones
   clone_min_hosts: 2
+  profile_clone_min_hosts: 3      # multi-protocol hosts with identical protocols, ports, models and firmware
+  # Organisation or ISP names that mark a hosting provider (in addition to hosting_asns)
+  hosting_name_pattern: 'host|server|cloud|\bvps\b|\bvds\b|data ?cent(er|re)|datacenter|dedicated|colocation|\bcolo\b' 
   emulator_mix:                   # protocol combinations on one data-centre host typical of honeypot templates
     - [Modbus, Siemens S7]
     - [Modbus, BACnet]
@@ -212,6 +215,16 @@ decoys:
     AS47583: Hostinger
     AS45102: Alibaba Cloud
     AS132203: Tencent Cloud
+    AS7979: Servers.com
+    AS198610: Beget
+    AS200019: ALEXHOST
+    AS49505: Selectel
+    AS9123: Timeweb
+    AS197695: REG.RU
+    AS200350: Yandex Cloud
+    AS29182: FirstVDS
+    AS57043: Hostkey
+    AS210644: Aeza
 
 # Priorities, most severe first. The first rule that matches wins.
 priority:

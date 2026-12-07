@@ -121,14 +121,16 @@ scadawatch checks every host for three signals:
 
 | Signal | Why it matters |
 |---|---|
-| Identical S7 banner, serial number included, on several hosts | Real devices have unique serials; honeypot templates repeat them |
+| Same S7 serial number, or identical S7 banner, on several hosts | Real devices have unique serials; honeypot templates repeat them |
+| Identical multi-protocol device profile on three or more hosts | A template deployed repeatedly, even with randomised serials |
 | Software server or honeypot framework (Pymodbus, Conpot, ...) | The service says what it is |
 | Honeypot-style protocol mix (e.g. Modbus + S7) on one data-centre server | Real plants rarely run in data centres, and seldom expose both |
 
 A host with any of these is a likely decoy: it's scored P3 (the reason gives the priority it would
 otherwise have) and hidden from the map's default view. A data-centre address alone only adds a
-provider label, from Shodan's `cloud` field or `decoys.hosting_asns` in `rules.yaml`, where you can
-add local providers.
+provider label, from Shodan's `cloud` field, `decoys.hosting_asns`, or an organisation name matching
+`decoys.hosting_name_pattern` in `rules.yaml`, where you can add local providers. After changing
+rules, `scadawatch reparse` re-reads the stored banners without spending Shodan credits.
 
 ## Priorities
 

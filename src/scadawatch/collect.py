@@ -114,6 +114,7 @@ def normalise(banner: dict, cfg: Config) -> dict | None:
         "simulator": int(ident.simulator),
         "hosting": cloud_provider(banner),
         "banner_hash": banner_hash(banner.get("data") or ""),
+        "serial_hash": hashlib.sha256(ident.serial.encode()).hexdigest()[:20] if len(ident.serial) >= 4 else None,
         "org": banner.get("org"),
         "isp": banner.get("isp"),
         "asn": banner.get("asn"),
@@ -141,7 +142,7 @@ def upsert(con: sqlite3.Connection, rec: dict, run_id: int) -> str:
     cols = (
         "protocol", "confidence", "unauthenticated", "product", "version", "org", "isp",
         "asn", "hostnames", "country", "city", "shodan_ts", "fingerprint", "device_vendor", "device_model",
-        "device_order", "firmware", "identity", "simulator", "hosting", "banner_hash",
+        "device_order", "firmware", "identity", "simulator", "hosting", "banner_hash", "serial_hash",
     )
     if row is None:
         status = "new"
@@ -256,3 +257,38 @@ def collect(cfg: Config, con: sqlite3.Connection, client, force: bool = False) -
     if failed:
         log.warning("Queries that failed this run: %s", ", ".join(failed))
     return run_id
+
+
+REPARSE_FIELDS = (
+    "product", "version", "device_vendor", "device_model", "device_order", "firmware", "identity", "simulator",
+    "hosting", "banner_hash", "serial_hash",
+)
+
+
+def reparse(cfg: Config, con: sqlite3.Connection, run_id: int) -> dict:
+    """Re-read a run's stored raw banners with the current rules, without new Shodan queries.
+
+    Updates identity, hosting and clone fields of the run's services; status and history are kept.
+    """
+    files = sorted(cfg.raw_dir.glob(f"run{run_id:05d}_*.jsonl.gz"))
+    if not files:
+        raise RuntimeError(f"No raw banner files for run #{run_id} in {cfg.raw_dir}")
+    stats = {"banners": 0, "updated": 0}
+    for path in files:
+        with gzip.open(path, "rt", encoding="utf-8") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                stats["banners"] += 1
+                rec = normalise(json.loads(line), cfg)
+                if rec is None:
+                    continue
+                cur = con.execute(
+                    f"UPDATE services SET {', '.join(f + '=?' for f in REPARSE_FIELDS)} "
+                    "WHERE ip=? AND port=? AND transport=? AND last_run_id=?",
+                    (*[rec[f] for f in REPARSE_FIELDS], rec["ip"], rec["port"], rec["transport"], run_id),
+                )
+                stats["updated"] += cur.rowcount
+    con.commit()
+    log.info("Reparsed run %d: %d banners read, %d services updated", run_id, stats["banners"], stats["updated"])
+    return stats

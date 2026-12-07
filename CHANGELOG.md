@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.1 (2026-12-07)
+
+A run for Russia showed v0.4's decoy check missing obvious honeypots: rented servers at
+regional hosting providers that weren't in the hosting list, running templates whose banners
+differed slightly from each other.
+
+### Added
+- Hosting providers recognised from the **organisation or ISP name** (`decoys.hosting_name_pattern`:
+  host, server, cloud, VPS, data centre…), plus Russian and Eastern European hosting ASNs (Servers.com,
+  Beget, ALEXHOST, Selectel, Timeweb, REG.RU, Yandex Cloud, FirstVDS, Hostkey, Aeza).
+- **Serial-number clones:** the same S7 serial number on several hosts, even when other banner
+  fields differ. Only a hash of the serial is stored.
+- **Profile clones:** three or more multi-protocol hosts with identical protocols, ports, device models
+  and firmware (`decoys.profile_clone_min_hosts`). This catches templates deployed with randomised serials.
+- `scadawatch reparse`: re-reads a run's stored raw banners with the current rules, without new
+  Shodan queries. Follow it with `score` and `map`.
+
 ## 0.4.0 (2026-12-06)
 
 The first real map put rented servers at the top: hosts in Hetzner and UpCloud with identical
